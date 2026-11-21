@@ -220,6 +220,8 @@ export interface DocumentInfo {
   pagesToCheck: number[];
   /** Whether on-device recognition is available on this computer. */
   ocrAvailable: boolean;
+  /** Other courses whose tutor may also use this document (student-approved links). */
+  alsoUsedIn: CourseRef[];
   notes: string;
   createdAt: string;
   /** URL that serves the original file (empty for typed text). */
@@ -252,6 +254,8 @@ export interface RetrievedSource {
   snippet: string;
   /** Text was machine-read from handwriting/scans: approximate, check the page. */
   machineRead?: boolean;
+  /** Set when the document belongs to another course (a linked supporting source). */
+  fromCourse?: { name: string; code: string; curriculum: Curriculum };
 }
 
 export interface ChatMessage {

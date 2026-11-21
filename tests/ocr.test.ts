@@ -155,3 +155,32 @@ describe("retrieval", () => {
     expect(retrieveSources(db, conv, "centripetal acceleration circle").sources).toHaveLength(1);
   });
 });
+
+describe("linked supporting documents", () => {
+  it("lets a SABIS document support a Cambridge course, labelled and only when linked", async () => {
+    const d = await PDFDocument.create();
+    const f = await d.embedFont(StandardFonts.Helvetica);
+    d.addPage().drawText("Simple harmonic motion: acceleration is proportional to displacement and directed towards equilibrium.", { x: 20, y: 700, size: 8, font: f });
+    const doc = await uploadAndWait("SHM question book.pdf", await d.save()); // SABIS Physics (course 2)
+    const cambridge = { courseId: 7, topicId: null } as Parameters<typeof retrieveSources>[1];
+
+    // Not linked: Cambridge 9702 tutoring can't see it.
+    expect(retrieveSources(db, cambridge, "simple harmonic motion acceleration").sources).toHaveLength(0);
+
+    // Linking to its own course is ignored; unknown courses are rejected.
+    expect((await call("PUT", `/documents/${doc.id}/links`, { courseIds: [999] })).status).toBe(400);
+    const linked = (await call<DocumentInfo>("PUT", `/documents/${doc.id}/links`, { courseIds: [7, 2] })).data;
+    expect(linked.alsoUsedIn.map((c) => c.id)).toEqual([7]);
+    expect(linked.course.id).toBe(2); // still filed under SABIS Physics
+
+    const r = retrieveSources(db, cambridge, "simple harmonic motion acceleration");
+    expect(r.sources[0]?.fromCourse).toMatchObject({ curriculum: "sabis", name: "Physics" });
+    expect(formatSourcesBlock(r.sources, r.texts)).toMatch(/supporting material from the student's SABIS Physics course/);
+    const listed = (await call<DocumentInfo[]>("GET", "/documents?courseId=7")).data;
+    expect(listed.map((x) => x.id)).toContain(doc.id);
+
+    // Unlinking removes it again.
+    await call("PUT", `/documents/${doc.id}/links`, { courseIds: [] });
+    expect(retrieveSources(db, cambridge, "simple harmonic motion acceleration").sources).toHaveLength(0);
+  });
+});

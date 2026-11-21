@@ -338,6 +338,9 @@ export const UPLOAD_MIME: Record<string, string> = {
 };
 export const MAX_UPLOAD_BYTES = 150 * 1024 * 1024;
 
+/** Courses (other than its own) whose tutor may also use a document. */
+export const documentLinksSchema = z.object({ courseIds: z.array(z.number().int().positive()).max(20) });
+
 export const documentUpdateSchema = z.object({
   title: z.string().trim().min(1).max(300).optional(),
   kind: z.enum(DOCUMENT_KINDS).optional(),

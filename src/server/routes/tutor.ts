@@ -1,5 +1,5 @@
 /** AI providers, consent, tutor conversations and streaming replies. */
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { streamSSE } from "hono/streaming";
@@ -138,7 +138,12 @@ function conversationDetail(db: DB, id: number): Conversation | null {
   const materialsCount = db
     .select({ n: sql<number>`count(*)` })
     .from(documents)
-    .where(eq(documents.courseId, summary.course.id))
+    .where(
+      or(
+        eq(documents.courseId, summary.course.id),
+        sql`${documents.id} in (select document_id from document_course_links where course_id = ${summary.course.id})`,
+      ),
+    )
     .get()!.n;
   return {
     ...summary,

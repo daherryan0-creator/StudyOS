@@ -731,7 +731,9 @@ function CourseMaterials({ courseId }: { courseId: number }) {
               <div className="grow">
                 <div className="title">{d.title}</div>
                 <div className="sub">
-                  {d.chapter?.title ?? "Whole course"}
+                  {d.course.id !== courseId
+                    ? `Supporting material from ${CURRICULUM_LABEL[d.course.curriculum]} ${d.course.name}`
+                    : (d.chapter?.title ?? "Whole course")}
                   {d.source && ` · ${d.source}`}
                 </div>
               </div>

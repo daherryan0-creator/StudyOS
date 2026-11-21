@@ -16,6 +16,8 @@ import {
   useDeleteDocument,
   useDocument,
   useDocumentPages,
+  useDocumentLinks,
+  useCourses,
   useOcrDocument,
   useSavePageText,
   useUpdateDocument,
@@ -45,6 +47,8 @@ export function DocumentPage() {
   const del = useDeleteDocument();
   const savePage = useSavePageText();
   const ocr = useOcrDocument();
+  const links = useDocumentLinks();
+  const { data: allCourses } = useCourses();
   const createConv = useCreateConversation();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -109,6 +113,8 @@ export function DocumentPage() {
             {DOCUMENT_KIND_LABEL[doc.kind]}
             {doc.chapter && ` · ${doc.chapter.title}`}
             {doc.source && ` · ${doc.source}`}
+            {doc.alsoUsedIn.length > 0 &&
+              ` · also used for ${doc.alsoUsedIn.map((c) => `${CURRICULUM_LABEL[c.curriculum]} ${c.name}${c.code ? " " + c.code : ""}`).join(", ")}`}
             {doc.size > 0 && ` · ${formatBytes(doc.size)}`} · added {relativeTime(doc.createdAt)}
           </p>
         </div>
@@ -171,6 +177,42 @@ export function DocumentPage() {
               />
             </label>
           </div>
+          <fieldset className="link-courses">
+            <legend>Also use when tutoring</legend>
+            <p className="faint">
+              The tutor for these courses may cite this document too. It stays filed under {doc.course.name}, is always
+              labelled with where it comes from, and never counts toward another course's progress.
+            </p>
+            <div className="btn-row" style={{ flexWrap: "wrap", gap: 12 }}>
+              {(allCourses ?? [])
+                .filter((c) => c.id !== doc.course.id)
+                .map((c) => {
+                  const on = doc.alsoUsedIn.some((x) => x.id === c.id);
+                  return (
+                    <label key={c.id} className="btn-row" style={{ gap: 6, fontSize: 13 }}>
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        disabled={links.isPending}
+                        onChange={() =>
+                          links.mutate(
+                            {
+                              id: doc.id,
+                              courseIds: on
+                                ? doc.alsoUsedIn.filter((x) => x.id !== c.id).map((x) => x.id)
+                                : [...doc.alsoUsedIn.map((x) => x.id), c.id],
+                            },
+                            { onError: (e) => toast(errorMessage(e), "error") },
+                          )
+                        }
+                      />
+                      {CURRICULUM_LABEL[c.curriculum]} {c.name}
+                      {c.code && ` ${c.code}`}
+                    </label>
+                  );
+                })}
+            </div>
+          </fieldset>
         </section>
       )}
 

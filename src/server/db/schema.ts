@@ -219,6 +219,25 @@ export const documents = sqliteTable(
   (t) => [index("documents_course_idx").on(t.courseId), index("documents_sha_idx").on(t.sha256)],
 );
 
+/**
+ * Student-approved "also use this document when tutoring course X", e.g. a SABIS
+ * question book supporting Cambridge 9702 Paper 4. The document stays filed under
+ * its own course; links only widen tutor retrieval and never touch progress stats.
+ */
+export const documentCourseLinks = sqliteTable(
+  "document_course_links",
+  {
+    documentId: integer("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    courseId: integer("course_id")
+      .notNull()
+      .references(() => courses.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.documentId, t.courseId] }), index("document_course_links_course_idx").on(t.courseId)],
+);
+
 /** Searchable text of one page (PDF page, or the single "page" of an image/text). */
 export const documentPages = sqliteTable(
   "document_pages",

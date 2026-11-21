@@ -2,7 +2,7 @@
  * The tutor: prompt construction, retrieval from the student's materials,
  * citation validation and mistake extraction. Provider-neutral.
  */
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import type { RetrievedSource } from "../shared/api";
 import { CURRICULUM_LABEL, PAPER_STATUS_LABEL, isPaperActive, type Grounding, type TutorMode } from "../shared/domain";
 import type { DB } from "./db/client";
@@ -115,10 +115,25 @@ export function retrieveSources(
   query: string,
   limit = 6,
 ): { sources: RetrievedSource[]; texts: string[] } {
+  // This course's documents plus any the student linked to it from another course.
   const docs = db
-    .select({ id: documents.id, title: documents.title, pageCount: documents.pageCount })
+    .select({
+      id: documents.id,
+      title: documents.title,
+      pageCount: documents.pageCount,
+      courseId: documents.courseId,
+      courseName: courses.name,
+      courseCode: courses.code,
+      curriculum: courses.curriculum,
+    })
     .from(documents)
-    .where(eq(documents.courseId, conv.courseId))
+    .innerJoin(courses, eq(courses.id, documents.courseId))
+    .where(
+      or(
+        eq(documents.courseId, conv.courseId),
+        sql`${documents.id} in (select document_id from document_course_links where course_id = ${conv.courseId})`,
+      ),
+    )
     .all();
   if (!docs.length) return { sources: [], texts: [] };
   // Add the topic title so short follow-ups ("why?") still match something relevant.
@@ -156,6 +171,9 @@ export function retrieveSources(
     const machineRead = origins.get(`${h.documentId}:${h.page}`) === "ocr";
     sources.push({
       ...(machineRead ? { machineRead } : {}),
+      ...(d.courseId !== conv.courseId
+        ? { fromCourse: { name: d.courseName, code: d.courseCode, curriculum: d.curriculum } }
+        : {}),
       n: i + 1,
       documentId: h.documentId,
       title: d.title,
@@ -174,6 +192,10 @@ export function formatSourcesBlock(sources: RetrievedSource[], texts: string[]):
     .map(
       (s, i) =>
         `[S${s.n}] "${s.title}"${s.pageCount > 1 ? `, page ${s.page} of ${s.pageCount}` : ""}${
+          s.fromCourse
+            ? ` (supporting material from the student's ${s.fromCourse.curriculum === "sabis" ? "SABIS" : "Cambridge"} ${s.fromCourse.name}${s.fromCourse.code ? " " + s.fromCourse.code : ""} course, not this course's own syllabus: use it for explanations and practice, say where it comes from when you cite it, and don't assume its scope, notation or mark scheme match this exam)`
+            : ""
+        }${
           s.machineRead
             ? " (machine-read from the student's handwriting/scan: wording and especially maths may be garbled. Use it only to see what the page covers; don't quote formulas from it as exact, and tell the student to check the page)"
             : ""

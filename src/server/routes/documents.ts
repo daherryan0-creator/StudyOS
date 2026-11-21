@@ -1,20 +1,21 @@
 /** Study materials: upload, library, file serving, page text, transcription, search. */
-import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import type { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { readFileSync } from "node:fs";
-import type { DocumentInfo, DocumentPage, SearchResult } from "../../shared/api";
+import type { CourseRef, DocumentInfo, DocumentPage, SearchResult } from "../../shared/api";
 import {
   DOCUMENT_KINDS,
   MAX_UPLOAD_BYTES,
   UPLOAD_MIME,
+  documentLinksSchema,
   documentUpdateSchema,
   pageTextSchema,
   textDocumentSchema,
   type DocumentKind,
 } from "../../shared/domain";
 import type { DB } from "../db/client";
-import { chapters, courses, documentPages, documents, topics } from "../db/schema";
+import { chapters, courses, documentCourseLinks, documentPages, documents, topics } from "../db/schema";
 import { body, idParam, notFound, type RouteContext } from "../http";
 import {
   deleteStoredFileIfUnused,
@@ -50,6 +51,15 @@ export function documentInfos(db: DB, where?: SQL, ocrAvailable = false): Docume
     .orderBy(desc(documents.id))
     .all();
   if (!rows.length) return [];
+  const links = new Map<number, CourseRef[]>();
+  for (const l of db
+    .select({ id: documentCourseLinks.documentId, course: courses })
+    .from(documentCourseLinks)
+    .innerJoin(courses, eq(courses.id, documentCourseLinks.courseId))
+    .where(inArray(documentCourseLinks.documentId, rows.map((r) => r.d.id)))
+    .orderBy(asc(courses.id))
+    .all())
+    links.set(l.id, [...(links.get(l.id) ?? []), courseRef(l.course)]);
   const pageRows = db
     .select({ id: documentPages.documentId, page: documentPages.page, text: documentPages.text, origin: documentPages.origin, confidence: documentPages.confidence })
     .from(documentPages)
@@ -97,6 +107,7 @@ export function documentInfos(db: DB, where?: SQL, ocrAvailable = false): Docume
     machineReadPages: quality.get(d.id)?.machine ?? 0,
     pagesToCheck: (quality.get(d.id)?.check ?? []).sort((a, b) => a - b),
     ocrAvailable: ocrAvailable && (d.mime === "application/pdf" || d.mime.startsWith("image/")),
+    alsoUsedIn: links.get(d.id) ?? [],
     notes: d.notes,
     createdAt: d.createdAt,
     fileUrl: d.storedName ? `/api/documents/${d.id}/file` : "",
@@ -141,7 +152,14 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
     const topicId = optionalId(c.req.query("topicId"));
     const curriculum = c.req.query("curriculum");
     const kind = c.req.query("kind");
-    if (courseId) conds.push(eq(documents.courseId, courseId));
+    // A course's materials include documents linked to it from another course.
+    if (courseId)
+      conds.push(
+        or(
+          eq(documents.courseId, courseId),
+          sql`${documents.id} in (select document_id from document_course_links where course_id = ${courseId})`,
+        )!,
+      );
     if (chapterId) conds.push(eq(documents.chapterId, chapterId));
     if (topicId) conds.push(eq(documents.topicId, topicId));
     if (curriculum === "sabis" || curriculum === "cambridge") conds.push(eq(courses.curriculum, curriculum));
@@ -305,6 +323,27 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
     return c.json(pages);
   });
 
+  /**
+   * Choose other courses whose tutor may also use this document (e.g. a SABIS question
+   * book supporting Cambridge 9702). Replaces the document's links. Nothing is copied.
+   */
+  app.put("/documents/:id/links", async (c) => {
+    const id = idParam(c.req.param("id"));
+    const doc = db.select().from(documents).where(eq(documents.id, id)).get();
+    if (!doc) notFound("Document");
+    const { courseIds } = await body(c.req, documentLinksSchema);
+    const wanted = [...new Set(courseIds)].filter((cid) => cid !== doc.courseId);
+    if (wanted.length) {
+      const found = db.select({ id: courses.id }).from(courses).where(inArray(courses.id, wanted)).all();
+      if (found.length !== wanted.length) throw new HTTPException(400, { message: "Unknown course" });
+    }
+    db.transaction((tx) => {
+      tx.delete(documentCourseLinks).where(eq(documentCourseLinks.documentId, id)).run();
+      for (const courseId of wanted) tx.insert(documentCourseLinks).values({ documentId: id, courseId }).run();
+    });
+    return c.json(documentInfos(db, eq(documents.id, id), queue.ocrAvailable)[0]);
+  });
+
   /** Read pages that still have no text with on-device recognition (nothing leaves the Mac). */
   app.post("/documents/:id/ocr", (c) => {
     const id = idParam(c.req.param("id"));
@@ -409,7 +448,13 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
     const courseId = optionalId(c.req.query("courseId"));
     const curriculum = c.req.query("curriculum");
     const conds: SQL[] = [];
-    if (courseId) conds.push(eq(documents.courseId, courseId));
+    if (courseId)
+      conds.push(
+        or(
+          eq(documents.courseId, courseId),
+          sql`${documents.id} in (select document_id from document_course_links where course_id = ${courseId})`,
+        )!,
+      );
     if (curriculum === "sabis" || curriculum === "cambridge") conds.push(eq(courses.curriculum, curriculum));
     const docs = db
       .select({ id: documents.id, title: documents.title, kind: documents.kind, course: courses })
