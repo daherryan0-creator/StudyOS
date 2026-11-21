@@ -74,7 +74,16 @@ export function createVisionOcr(dataDir: string): OcrRunner | null {
   };
 }
 
-/** A machine-read page is "to check" if confidence is low or almost nothing was found. */
+/**
+ * Handwritten maths is where recognition fails even at high confidence (tested on the
+ * student's notes: "∫sin x cos³x dx … = −cos⁴x/4 + C" came back as "Ssinn dx … Co_ E9X+ Cł"
+ * with confidence 0.81). So any machine-read page with formula-like content is flagged.
+ */
+export function looksMathematical(text: string) {
+  return (text.match(/[=→∫√∑π^≤≥±÷×]|\bd[xyθt]\b|\blim\b/g)?.length ?? 0) >= 4;
+}
+
+/** A machine-read page is "to check" if confidence is low, almost nothing was found, or it has maths. */
 export function ocrNeedsCheck(text: string, confidence: number | null) {
-  return confidence === null || confidence < OCR_FLAG_CONFIDENCE || text.trim().length < 40;
+  return confidence === null || confidence < OCR_FLAG_CONFIDENCE || text.trim().length < 40 || looksMathematical(text);
 }

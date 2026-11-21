@@ -19,7 +19,7 @@ afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })))
 
 let ocrCalls: { pages?: number[] }[];
 const SCAN_TEXT: Record<number, OcrPage> = {
-  1: { page: 1, text: "Mechanics Chapter 6\nAngular displacement is measured in radians\n1 rev = 2 pi rad = 360 degrees", confidence: 0.91, lines: 3 },
+  1: { page: 1, text: "Mechanics Chapter 6\nAngular displacement is measured in radians\nOne revolution is two pi radians", confidence: 0.91, lines: 3 },
   2: { page: 2, text: "Ssinx cos x dx  u = cosx  du = -sinx dx  integration by substitution", confidence: 0.42, lines: 4 },
   3: { page: 3, text: "", confidence: 0, lines: 0 },
 };
@@ -127,6 +127,15 @@ describe("on-device text recognition", () => {
     expect(doc.ocrAvailable).toBe(false);
     expect(doc.textStatus).toBe("needs_text");
     expect((await call("POST", `/documents/${doc.id}/ocr`)).status).toBe(501);
+  });
+});
+
+describe("handwriting flags", () => {
+  it("flags machine-read maths even when Vision is confident", async () => {
+    const { ocrNeedsCheck } = await import("../src/server/materials/ocr");
+    // Real output from the student's integration notes (confidence 0.81).
+    expect(ocrNeedsCheck("4= sinx → du = cosxdx\nSsinn dx →- cosx + C\nsinax = 1- cos 2x", 0.81)).toBe(true);
+    expect(ocrNeedsCheck("Rigid body: all particles have the same angular velocity but not the same linear speed", 0.95)).toBe(false);
   });
 });
 
