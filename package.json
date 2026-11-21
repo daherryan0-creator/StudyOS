@@ -13,7 +13,8 @@
     "test:watch": "vitest",
     "db:generate": "drizzle-kit generate",
     "check": "npm run typecheck && npm test && npm run build",
-    "smoke": "tsx scripts/smoke.ts"
+    "smoke": "tsx scripts/smoke.ts",
+    "paid-test": "tsx scripts/paid-test.ts"
   },
   "license": "UNLICENSED",
   "type": "module",
