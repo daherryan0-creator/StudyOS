@@ -2565,3 +2565,61 @@ mark {
     transition-duration: 1ms !important;
   }
 }
+
+/* ---- Continue with ChatGPT ---- */
+.chatgpt-card {
+  border-color: var(--line-strong);
+}
+.chatgpt-button {
+  /* Neutral black/white button per OpenAI's sign-in button guidance. */
+  background: #0d0d0d;
+  color: #fff;
+  border-color: #0d0d0d;
+  border-radius: 99px;
+  padding: 0 18px;
+  font-weight: 600;
+}
+[data-theme="dark"] .chatgpt-button {
+  background: #fff;
+  color: #0d0d0d;
+  border-color: #fff;
+}
+.chatgpt-button:hover:not(:disabled) {
+  opacity: 0.88;
+}
+.chatgpt-welcome,
+.chatgpt-limit {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-m, 10px);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2, var(--surface));
+  font-size: 13px;
+}
+.chatgpt-welcome p,
+.chatgpt-limit p {
+  margin: 4px 0 8px;
+}
+.chatgpt-limit {
+  border-color: color-mix(in oklab, var(--st-learning) 50%, transparent);
+}
+.plan-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.plan-pill:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+@media (max-width: 640px) {
+  .plan-pill {
+    display: none;
+  }
+}

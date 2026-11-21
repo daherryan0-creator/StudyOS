@@ -6,7 +6,9 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { relative, resolve } from "node:path";
+import { createChatGPTConnection } from "./ai/chatgpt/connection";
 import { createApp } from "./app";
 import { openDatabase } from "./db/client";
 import { ensureCambridgePapers, seedIfEmpty } from "./db/seed";
@@ -28,7 +30,13 @@ if (seedIfEmpty(db)) console.log("Seeded StudyOS with your 8 courses.");
 const withPapers = ensureCambridgePapers(db);
 if (withPapers) console.log(`Added exam papers to ${withPapers} Cambridge course(s).`);
 
-const ai = registryFromEnv();
+// "Continue with ChatGPT": encrypted credentials live outside the project folder
+// (never in Git or data/ exports). Nothing contacts OpenAI until the student signs in.
+const chatgpt = createChatGPTConnection({
+  storageDir: resolve(process.env.STUDYOS_CHATGPT_DIR ?? resolve(homedir(), "Library/Application Support/StudyOS/chatgpt")),
+  redirectPort: Number(process.env.STUDYOS_CHATGPT_REDIRECT_PORT ?? 4319),
+});
+const ai = registryFromEnv(process.env, { chatgpt });
 const api = createApp({ db, dataDir: DATA_DIR, ai });
 // Resume text extraction that was interrupted by a restart.
 for (const d of db.select({ id: documents.id }).from(documents).where(eq(documents.textStatus, "pending")).all())

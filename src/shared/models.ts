@@ -7,12 +7,13 @@
  * dashboard is authoritative.
  */
 
-export const PROVIDER_IDS = ["anthropic", "openai", "ollama"] as const;
+export const PROVIDER_IDS = ["chatgpt", "anthropic", "openai", "ollama"] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
 export const PROVIDER_LABEL: Record<ProviderId, string> = {
-  anthropic: "Anthropic (Claude)",
-  openai: "OpenAI (GPT)",
+  chatgpt: "ChatGPT plan",
+  anthropic: "Anthropic API (Claude)",
+  openai: "OpenAI API (GPT)",
   ollama: "Local (Ollama)",
 };
 
@@ -37,6 +38,18 @@ export interface CatalogModel {
 }
 
 export const DEFAULT_MODEL_ID = "claude-sonnet-5-5";
+
+/**
+ * Models served through "Continue with ChatGPT" are discovered per account
+ * (GET /v1/models) and get catalog ids "chatgpt:<slug>". They run on the
+ * student's ChatGPT plan usage, so they have no per-token price here.
+ */
+export const CHATGPT_MODEL_PREFIX = "chatgpt:";
+export const CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage";
+export const isChatGPTModel = (id: string | null | undefined) => !!id?.startsWith(CHATGPT_MODEL_PREFIX);
+
+/** Providers billed per token through an API key (off unless the student turns them on). */
+export const PAID_API_PROVIDERS: ProviderId[] = ["anthropic", "openai"];
 
 export const MODEL_CATALOG: CatalogModel[] = [
   {

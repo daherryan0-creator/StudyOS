@@ -46,12 +46,14 @@ import { formatUsd } from "@shared/models";
 import type { ModelInfo } from "@shared/api";
 
 function modelOptionLabel(m: ModelInfo, defaultId: string) {
-  const price = m.price ? " · $" + m.price.input + "/$" + m.price.output : " · free";
-  return m.label + (m.id === defaultId ? " (default)" : "") + price + (m.available ? "" : " · not connected");
+  const plan = m.provider === "chatgpt";
+  const price = plan ? " · ChatGPT plan" : m.price ? " · $" + m.price.input + "/$" + m.price.output : " · free";
+  return (plan ? "ChatGPT · " : "") + m.label + (m.id === defaultId ? " (default)" : "") + price + (m.available ? "" : " · not connected");
 }
 function usageShort(m: ChatMessage) {
   const input = m.inputTokens + m.cacheReadTokens + m.cacheWriteTokens;
-  return input.toLocaleString() + " in / " + m.outputTokens.toLocaleString() + " out · " + formatUsd(m.costUsd);
+  const cost = m.provider === "chatgpt" ? "ChatGPT plan" : m.provider === "ollama" ? "free" : formatUsd(m.costUsd);
+  return input.toLocaleString() + " in / " + m.outputTokens.toLocaleString() + " out · " + cost;
 }
 function usageTitle(m: ChatMessage) {
   return (
@@ -238,11 +240,11 @@ function TutorWelcome() {
 function SetupNotice() {
   return (
     <div className="empty" style={{ marginTop: 22 }}>
-      <strong>Local-only mode: no AI provider is connected.</strong>
+      <strong>Local-only mode: no AI model is connected.</strong>
       <span>
-        Courses, materials, search, conversations and the mistake notebook all work. Replies need a model: Claude
-        (ANTHROPIC_API_KEY), GPT-6.2 (OPENAI_API_KEY) or a free local model (Ollama). Each works on its own, and
-        nothing is sent anywhere until you connect one and approve it.
+        Courses, materials, search, conversations and the mistake notebook all work. For tutor replies, use Continue
+        with ChatGPT (your ChatGPT plan, no API key) or a free local model (Ollama). Nothing is sent anywhere until you
+        connect one and approve it.
       </span>
       <Link to="/settings#ai" className="btn small">
         Set up the AI tutor
@@ -385,6 +387,11 @@ function ChatView({ id, initialDraft }: { id: number; initialDraft: string }) {
               </select>
             </label>
           )}
+          {currentModel?.provider === "chatgpt" && ai?.chatgpt && (
+            <a className="plan-pill" href={ai.chatgpt.usageUrl} target="_blank" rel="noopener noreferrer" title="Manage usage on chatgpt.com">
+              Using ChatGPT plan · Manage usage
+            </a>
+          )}
           <Menu
             label="Conversation actions"
             trigger={<MoreHorizontal size={16} />}
@@ -463,6 +470,14 @@ function ChatView({ id, initialDraft }: { id: number; initialDraft: string }) {
 
       {ai?.localOnly ? (
         <SetupNotice />
+      ) : currentModel?.provider === "chatgpt" && ai?.chatgpt?.limit ? (
+        <div className="empty" style={{ marginTop: 8 }}>
+          <strong>ChatGPT plan limit reached. Requests are paused.</strong>
+          <span>{ai.chatgpt.limit.message}</span>
+          <a className="btn small" href={ai.chatgpt.usageUrl} target="_blank" rel="noopener noreferrer">
+            Manage usage
+          </a>
+        </div>
       ) : currentModel && !currentModel.available ? (
         <div className="empty" style={{ marginTop: 8 }}>
           <strong>{currentModel.label} isn't connected.</strong>

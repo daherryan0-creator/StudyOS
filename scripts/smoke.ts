@@ -41,6 +41,9 @@ async function startServer(): Promise<ChildProcess> {
       ANTHROPIC_API_KEY: "",
       OPENAI_API_KEY: "",
       OLLAMA_HOST: "http://127.0.0.1:9",
+      // Throwaway ChatGPT credential folder: never the real sign-in or Keychain item.
+      STUDYOS_CHATGPT_DIR: join(dataDir, "chatgpt"),
+      STUDYOS_CHATGPT_REDIRECT_PORT: "0",
       STUDYOS_DATA_DIR: dataDir,
       STUDYOS_API_PORT: String(PORT),
       NODE_ENV: "development",
@@ -127,6 +130,11 @@ async function main() {
   check("conversation created with model", conv.status === 201 && conv.data?.model === "gpt-6.2-sol");
   const status = (await api("GET", "/ai/status")).data;
   check("local-only mode without keys", status?.localOnly === true);
+  check("paid API billing off by default", status?.paidApiEnabled === false);
+  check(
+    "ChatGPT not signed in, no plan models assumed",
+    status?.chatgpt?.status === "disconnected" && !status?.models?.some((m: any) => m.provider === "chatgpt"),
+  );
   const send = await api("POST", `/conversations/${conv.data.id}/messages`, { content: "hello" });
   check("no provider → message refused before sending (503)", send.status === 503);
   check("refused message was not stored", (await api("GET", `/conversations/${conv.data.id}`)).data?.messages?.length === 0);

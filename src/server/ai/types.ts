@@ -61,6 +61,8 @@ export class ProviderError extends Error {
   constructor(
     message: string,
     readonly retryable = false,
+    /** Machine-readable code, e.g. "subscription_sharing_usage_limit_exceeded". */
+    readonly code?: string,
   ) {
     super(message);
   }

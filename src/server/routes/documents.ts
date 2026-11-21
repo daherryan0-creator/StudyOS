@@ -26,7 +26,8 @@ import {
   storedPath,
 } from "../materials/store";
 import { costOf } from "../../shared/models";
-import { missingConsent, resolveModel } from "../ai/registry";
+import { USAGE_LIMIT_CODE } from "../ai/chatgpt/connection";
+import { chatGPTLimitMessage, missingConsent, resolveModel, setChatGPTLimit } from "../ai/registry";
 import { NO_USAGE, ProviderError } from "../ai/types";
 import { checkBudget, getLimits, recordUsage, worstCaseCost } from "../ai/usage";
 import { courseRef, logActivity } from "../services";
@@ -312,7 +313,7 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
     }
     // Transcription uses the default model (Settings → AI tutor).
     const resolved = await resolveModel(db, ai, null);
-    if (!resolved.ok) throw new HTTPException(503, { message: resolved.error });
+    if (!resolved.ok) throw new HTTPException(resolved.status, { message: resolved.error });
     const { provider, model: catalog, apiModel } = resolved;
     if (!catalog.vision)
       throw new HTTPException(400, {
@@ -348,6 +349,10 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
       }
       recordUsage(db, { provider: provider.id, model: servedBy, purpose: "transcribe", usage, costUsd: costOf(catalog.price, usage), now: now() });
     } catch (e) {
+      if (e instanceof ProviderError && e.code === USAGE_LIMIT_CODE) {
+        setChatGPTLimit(db, chatGPTLimitMessage(), now());
+        throw new HTTPException(429, { message: chatGPTLimitMessage() });
+      }
       throw new HTTPException(502, { message: e instanceof ProviderError ? e.message : "Transcription failed" });
     }
     text = text.trim();

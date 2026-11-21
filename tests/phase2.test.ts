@@ -16,7 +16,7 @@ import type {
   SearchResult,
   TutorStreamEvent,
 } from "../src/shared/api";
-import { createRegistry } from "../src/server/ai/registry";
+import { createRegistry, setPaidApiEnabled } from "../src/server/ai/registry";
 import type { GenerateRequest, ModelProvider, StreamEvent } from "../src/server/ai/types";
 import { registryFromEnv } from "../src/server/ai/registry";
 import { toResponsesInput } from "../src/server/ai/openai";
@@ -111,6 +111,8 @@ beforeEach(() => {
   const db = openDatabase(":memory:");
   seedIfEmpty(db);
   ensureCambridgePapers(db);
+  // These tests exercise the paid-API providers (with fakes), so turn the switch on.
+  setPaidApiEnabled(db, true);
   script = "Gravitational potential energy is negative [S1]. Also see [S9]. Most textbooks agree.";
   lastRequest = null;
   available = {};
@@ -358,11 +360,27 @@ describe("tutor", () => {
     const text = await (await app2.request("/api/ai/status")).text();
     expect(text).not.toContain("SECRET");
     const status = JSON.parse(text) as AiStatus;
-    expect(status.providers.find((p) => p.id === "anthropic")?.available).toBe(true);
-    expect(status.providers.find((p) => p.id === "openai")?.available).toBe(true);
-    expect(status.providers.find((p) => p.id === "ollama")?.available).toBe(false);
+    // Paid API billing is OFF by default: configured keys are not used.
+    expect(status.paidApiEnabled).toBe(false);
+    expect(status.providers.find((p) => p.id === "anthropic")?.available).toBe(false);
+    expect(status.providers.find((p) => p.id === "anthropic")?.reason).toMatch(/key configured, but paid API billing is turned off/);
+    expect(status.providers.find((p) => p.id === "openai")?.available).toBe(false);
+    expect(status.localOnly).toBe(true);
+    const off = (await (await app2.request("/api/conversations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ courseId: 6, model: "claude-sonnet-5-5" }) })).json()) as Conversation;
+    const refused = await app2.request(`/api/conversations/${off.id}/messages`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: "hi" }) });
+    expect(refused.status).toBe(503);
+    expect(((await refused.json()) as { error: string }).error).toMatch(/paid API billing is turned off/);
+    // Turned on explicitly → available.
+    expect((await app2.request("/api/ai/paid-api", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: true }) })).status).toBe(200);
+    const on = (await (await app2.request("/api/ai/status")).json()) as AiStatus;
+    expect(on.providers.find((p) => p.id === "anthropic")?.available).toBe(true);
+    expect(on.providers.find((p) => p.id === "openai")?.available).toBe(true);
+    expect(on.providers.find((p) => p.id === "ollama")?.available).toBe(false);
+    expect(JSON.stringify(on)).not.toContain("SECRET");
     // Local-only mode when nothing is configured.
-    const app3 = createApp({ db, dataDir, now: () => NOW, ai: registryFromEnv({ OLLAMA_HOST: "http://127.0.0.1:9" }) });
+    const db3 = openDatabase(":memory:");
+    seedIfEmpty(db3);
+    const app3 = createApp({ db: db3, dataDir, now: () => NOW, ai: registryFromEnv({ OLLAMA_HOST: "http://127.0.0.1:9" }) });
     const s3 = (await (await app3.request("/api/ai/status")).json()) as AiStatus;
     expect(s3.localOnly).toBe(true);
     const conv = (await (await app3.request("/api/conversations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ courseId: 6 }) })).json()) as Conversation;

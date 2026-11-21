@@ -22,18 +22,28 @@ import {
   sendMessageSchema,
   type AiConsentScope,
 } from "../../shared/domain";
-import { costOf } from "../../shared/models";
+import { CHATGPT_USAGE_URL, PAID_API_PROVIDERS, costOf } from "../../shared/models";
+import { z } from "zod";
 import type { DB } from "../db/client";
 import { chapters, conversations, courses, documents, messages, mistakes, topics } from "../db/schema";
 import { body, idParam, notFound, type RouteContext } from "../http";
+import { USAGE_LIMIT_CODE } from "../ai/chatgpt/connection";
 import {
+  PAID_OFF_REASON,
+  chatGPTLimitMessage,
+  clearChatGPTLimit,
+  effectiveDefaultModelId,
+  getChatGPTLimit,
   getConsent,
   getDefaultModelId,
   grantConsent,
+  isPaidApiEnabled,
   missingConsent,
   resolveModel,
   revokeConsent,
+  setChatGPTLimit,
   setDefaultModelId,
+  setPaidApiEnabled,
 } from "../ai/registry";
 import { NO_USAGE, ProviderError, type ImageInput } from "../ai/types";
 import {
@@ -142,16 +152,23 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
   const { db, dataDir, ai, now, today } = ctx;
 
   // -------------------------------------------------------------- providers
+  const chatgptStatus = async () => {
+    if (!ai.chatgpt) return null;
+    return { ...(await ai.chatgpt.state()), limit: getChatGPTLimit(db), usageUrl: CHATGPT_USAGE_URL };
+  };
+
   app.get("/ai/status", async (c) => {
+    const paidOn = isPaidApiEnabled(db);
     const providers = await Promise.all(
       ai.providers.map(async (p) => {
         const s = await p.status();
+        const paidOff = PAID_API_PROVIDERS.includes(p.id) && !paidOn;
         return {
           id: p.id,
           label: p.label,
           local: p.local,
-          available: s.available,
-          reason: s.reason,
+          available: s.available && !paidOff,
+          reason: paidOff ? (s.available ? `key configured, but ${PAID_OFF_REASON}` : s.reason) : s.reason,
           dataFlow: p.dataFlow,
           consent: getConsent(db, p.id),
         };
@@ -164,7 +181,10 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
     return c.json({
       providers,
       models,
-      defaultModel: getDefaultModelId(db),
+      defaultModel: await effectiveDefaultModelId(db, ai),
+      defaultModelChosen: getDefaultModelId(db) !== null,
+      paidApiEnabled: paidOn,
+      chatgpt: await chatgptStatus(),
       localOnly: !providers.some((p) => p.available),
       limits: getLimits(db),
       usage: usageSummary(db, today()),
@@ -176,6 +196,45 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
     if (!(await ai.models()).some((m) => m.id === model)) throw new HTTPException(400, { message: "Unknown model" });
     setDefaultModelId(db, model);
     return c.json({ ok: true });
+  });
+
+  app.put("/ai/paid-api", async (c) => {
+    const { enabled } = await body(c.req, z.object({ enabled: z.boolean() }));
+    setPaidApiEnabled(db, enabled);
+    return c.json({ enabled: isPaidApiEnabled(db) });
+  });
+
+  // ------------------------------------------------- Continue with ChatGPT
+  // Nothing is sent to OpenAI until the student presses "Continue with ChatGPT".
+  const requireChatGPT = () => {
+    if (!ai.chatgpt) throw new HTTPException(503, { message: "ChatGPT sign-in isn't available in this setup" });
+    return ai.chatgpt;
+  };
+  app.get("/chatgpt/status", async (c) => {
+    requireChatGPT();
+    return c.json(await chatgptStatus());
+  });
+  app.post("/chatgpt/sign-in", async (c) => {
+    await requireChatGPT().startSignIn();
+    return c.json(await chatgptStatus(), 202);
+  });
+  app.post("/chatgpt/cancel", async (c) => {
+    requireChatGPT().cancelSignIn();
+    return c.json(await chatgptStatus());
+  });
+  app.post("/chatgpt/disconnect", async (c) => {
+    const { revoked } = await requireChatGPT().disconnect();
+    return c.json({ revoked, status: await chatgptStatus() });
+  });
+  app.post("/chatgpt/models/refresh", async (c) => {
+    const gpt = requireChatGPT();
+    if (!(await gpt.provider.status()).available) throw new HTTPException(409, { message: "Sign in with ChatGPT first" });
+    await gpt.refreshModels();
+    return c.json(await chatgptStatus());
+  });
+  app.delete("/chatgpt/limit", async (c) => {
+    clearChatGPTLimit(db);
+    return c.json(await chatgptStatus());
   });
 
   app.put("/ai/limits", async (c) => {
@@ -269,7 +328,7 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
     if (!conv) notFound("Conversation");
 
     const resolved = await resolveModel(db, ai, conv.model);
-    if (!resolved.ok) throw new HTTPException(503, { message: resolved.error });
+    if (!resolved.ok) throw new HTTPException(resolved.status, { message: resolved.error });
     const { provider, model: catalog, apiModel } = resolved;
 
     // Images attached by the student (must be stored image files).
@@ -397,7 +456,12 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
         }
         record();
       } catch (e) {
-        const msg = e instanceof ProviderError ? e.message : controller.signal.aborted ? "Stopped" : "The AI request failed";
+        let msg = e instanceof ProviderError ? e.message : controller.signal.aborted ? "Stopped" : "The AI request failed";
+        // Plan limit reached: pause ChatGPT requests and explain (never retry or switch billing).
+        if (e instanceof ProviderError && e.code === USAGE_LIMIT_CODE) {
+          msg = chatGPTLimitMessage();
+          setChatGPTLimit(db, msg, now());
+        }
         const [errRow] = db
           .insert(messages)
           .values({

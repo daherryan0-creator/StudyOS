@@ -338,7 +338,18 @@ export class ConsentRequiredError extends Error {
 }
 
 export const useAiStatus = () =>
-  useQuery({ queryKey: ["ai-status"], queryFn: () => api.get<AiStatus>("/ai/status"), refetchInterval: 20_000 });
+  useQuery({
+    queryKey: ["ai-status"],
+    queryFn: () => api.get<AiStatus>("/ai/status"),
+    // Poll quickly while the student finishes ChatGPT sign-in in the browser.
+    refetchInterval: (q) => (q.state.data?.chatgpt?.status === "connecting" ? 1500 : 20_000),
+  });
+export const useSetPaidApi = () => useApiMutation((enabled: boolean) => api.put("/ai/paid-api", { enabled }));
+export const useChatGPTSignIn = () => useApiMutation(() => api.post("/chatgpt/sign-in"));
+export const useChatGPTCancel = () => useApiMutation(() => api.post("/chatgpt/cancel"));
+export const useChatGPTDisconnect = () => useApiMutation(() => api.post<{ revoked: boolean }>("/chatgpt/disconnect"));
+export const useChatGPTRefreshModels = () => useApiMutation(() => api.post("/chatgpt/models/refresh"));
+export const useChatGPTResume = () => useApiMutation(() => api.del("/chatgpt/limit"));
 export const useSetDefaultModel = () => useApiMutation((model: string) => api.put("/ai/default-model", { model }));
 export const useSetLimits = () => useApiMutation((limits: UsageLimits) => api.put<UsageLimits>("/ai/limits", limits));
 export const useBackupNow = () =>

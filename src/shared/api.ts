@@ -318,10 +318,31 @@ export interface ProviderUsage {
   outputTokens: number;
 }
 
+/** "Continue with ChatGPT" state. Never contains tokens. */
+export interface ChatGPTStatus {
+  status: "disconnected" | "connecting" | "connected" | "reauth_required";
+  /** True when ChatGPT plan usage ("token sharing") was granted. */
+  sharing: boolean;
+  account: { name?: string; email?: string } | null;
+  error: { code: string; message: string } | null;
+  /** Models discovered for this account (visibility "list", server order). */
+  models: { slug: string; displayName: string }[];
+  modelsCheckedAt: string | null;
+  /** Set when the plan's usage limit was reached; ChatGPT requests are paused. */
+  limit: { at: string; message: string } | null;
+  usageUrl: string;
+}
+
 export interface AiStatus {
   providers: ProviderInfo[];
   models: ModelInfo[];
+  /** Model used when a conversation has none chosen. */
   defaultModel: string;
+  /** True only if the student chose a default (otherwise it's picked automatically). */
+  defaultModelChosen: boolean;
+  /** Per-token API billing (Anthropic/OpenAI keys). Off unless turned on. */
+  paidApiEnabled: boolean;
+  chatgpt: ChatGPTStatus | null;
   /** True when no provider is configured: StudyOS runs in local-only mode. */
   localOnly: boolean;
   limits: UsageLimits;

@@ -6,7 +6,7 @@
 import { and, eq, gte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { addDays, todayISO } from "../../shared/domain";
-import { costOf, type CatalogModel, type ProviderId, type TokenUsage } from "../../shared/models";
+import { costOf, type CatalogModel, type TokenUsage } from "../../shared/models";
 import type { DB } from "../db/client";
 import { aiUsage, settings } from "../db/schema";
 
@@ -93,7 +93,8 @@ export function worstCaseCost(model: CatalogModel, inputTokens: number, maxOutpu
 export function checkBudget(db: DB, model: CatalogModel, worstCase: number, today: string): string | null {
   if (!model.price || model.provider === "ollama") return null;
   const limits = getLimits(db);
-  const p = model.provider as Exclude<ProviderId, "ollama">;
+  if (model.provider !== "anthropic" && model.provider !== "openai") return null;
+  const p = model.provider;
   const day = limits.daily[p];
   const month = limits.monthly[p];
   const spentToday = spentSince(db, p, today);

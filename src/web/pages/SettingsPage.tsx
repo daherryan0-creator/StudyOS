@@ -1,17 +1,23 @@
-import { DatabaseBackup, Download, Globe, Lock } from "lucide-react";
+import { DatabaseBackup, Download, ExternalLink, Globe, Lock, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router";
-import type { ProviderUsage, UsageLimits } from "@shared/api";
+import type { AiStatus, ChatGPTStatus, ProviderUsage, UsageLimits } from "@shared/api";
 import { AI_CONSENT_SCOPES } from "@shared/domain";
-import { formatUsd } from "@shared/models";
+import { PROVIDER_LABEL, formatUsd, type ProviderId } from "@shared/models";
 import { Spinner, errorMessage, useToast } from "../components/ui";
 import {
   useAiStatus,
   useBackupNow,
+  useChatGPTCancel,
+  useChatGPTDisconnect,
+  useChatGPTRefreshModels,
+  useChatGPTResume,
+  useChatGPTSignIn,
   useCourses,
   useRevokeConsent,
   useSetDefaultModel,
   useSetLimits,
+  useSetPaidApi,
 } from "../lib/api";
 import { applyTheme, getThemePref, type ThemePref } from "../lib/theme";
 
@@ -151,9 +157,8 @@ function AiSettings() {
     <section id="ai" className="settings-row" style={{ display: "block" }}>
       <h3>AI tutor</h3>
       <p>
-        Each provider works on its own; connect any one of them. API use is billed per token by Anthropic or OpenAI,
-        separately from Claude or ChatGPT subscriptions. Keys live only in StudyOS's <code className="mono">.env</code>{" "}
-        file on this Mac. They're never shown here, logged, stored in the database or sent to the browser.
+        Use your ChatGPT plan, or the free local model. Each option works on its own. Paid API keys are switched off
+        unless you turn them on below.
       </p>
       {isLoading || !data ? (
         <Spinner />
@@ -164,21 +169,31 @@ function AiSettings() {
               Local-only mode: no provider connected. Everything except AI replies and AI transcription works.
             </p>
           )}
+          {data.chatgpt && <ChatGPTCard gpt={data.chatgpt} consent={data.providers.find((p) => p.id === "chatgpt")} />}
+
           <label className="field" style={{ maxWidth: 420, marginTop: 14 }}>
             <span>Default model for new conversations and transcription</span>
             <select className="select" value={data.defaultModel} onChange={(e) => setDefault.mutate(e.target.value)}>
               {data.models.map((m) => (
                 <option key={m.id} value={m.id}>
+                  {m.provider === "chatgpt" ? "ChatGPT · " : ""}
                   {m.label} · {m.role}
                   {m.available ? "" : " (not connected)"}
                 </option>
               ))}
             </select>
-            <small>You can switch model inside any conversation without losing its history.</small>
+            <small>
+              {data.defaultModelChosen ? "" : "Chosen automatically until you pick one. "}You can switch model inside any
+              conversation without losing its history.
+            </small>
           </label>
 
+          <PaidApiSwitch data={data} />
+
           <div className="provider-grid">
-            {data.providers.map((p) => (
+            {data.providers
+              .filter((p) => p.id !== "chatgpt" && (data.paidApiEnabled || (p.id !== "anthropic" && p.id !== "openai")))
+              .map((p) => (
               <div key={p.id} className="provider-card">
                 <div className="btn-row" style={{ justifyContent: "space-between" }}>
                   <strong className="btn-row" style={{ gap: 6 }}>
@@ -221,11 +236,215 @@ function AiSettings() {
             ))}
           </div>
 
-          <LimitsForm limits={data.limits} />
+          {data.paidApiEnabled && <LimitsForm limits={data.limits} />}
           <UsageTable usage={data.usage} />
         </>
       )}
     </section>
+  );
+}
+
+function ChatGPTCard({ gpt, consent }: { gpt: ChatGPTStatus; consent?: AiStatus["providers"][number] }) {
+  const signIn = useChatGPTSignIn();
+  const cancel = useChatGPTCancel();
+  const disconnect = useChatGPTDisconnect();
+  const refresh = useChatGPTRefreshModels();
+  const resume = useChatGPTResume();
+  const revoke = useRevokeConsent();
+  const toast = useToast();
+  const connected = gpt.status === "connected";
+  const fail = (e: unknown) => toast(errorMessage(e), "error");
+  const [welcome, setWelcome] = useState(false);
+  useEffect(() => {
+    if (!connected || !gpt.sharing) return;
+    try {
+      if (!localStorage.getItem("studyos.chatgptWelcome")) {
+        setWelcome(true);
+        localStorage.setItem("studyos.chatgptWelcome", "1");
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [connected, gpt.sharing]);
+
+  return (
+    <div className="provider-card chatgpt-card" style={{ marginTop: 14 }}>
+      <div className="btn-row" style={{ justifyContent: "space-between" }}>
+        <strong className="btn-row" style={{ gap: 6 }}>
+          <Globe size={14} /> ChatGPT plan
+        </strong>
+        <span className={connected && gpt.sharing ? "tag" : "tag warn"}>
+          {gpt.status === "connecting"
+            ? "Waiting for browser…"
+            : connected
+              ? gpt.sharing
+                ? "Using ChatGPT plan"
+                : "Plan usage not granted"
+              : gpt.status === "reauth_required"
+                ? "Sign in again"
+                : "Not connected"}
+        </span>
+      </div>
+
+      {welcome && (
+        <div className="chatgpt-welcome" role="status">
+          <strong>You're using your ChatGPT plan</strong>
+          <p>
+            Tutor replies now count against your ChatGPT plan's included usage. StudyOS adds no charges. Check or limit
+            usage any time with Manage usage.
+          </p>
+          <button className="btn small" onClick={() => setWelcome(false)}>
+            Got it
+          </button>
+        </div>
+      )}
+
+      {gpt.limit && (
+        <div className="chatgpt-limit" role="alert">
+          <p>{gpt.limit.message}</p>
+          <div className="btn-row">
+            <a className="btn small primary" href={gpt.usageUrl} target="_blank" rel="noopener noreferrer">
+              Manage usage <ExternalLink size={13} />
+            </a>
+            <button className="btn small" onClick={() => resume.mutate(undefined, { onError: fail })}>
+              Resume ChatGPT requests
+            </button>
+          </div>
+        </div>
+      )}
+
+      {connected && gpt.account && (
+        <p style={{ fontSize: 13, marginTop: 8 }}>
+          Signed in as <strong>{gpt.account.name ?? gpt.account.email}</strong>
+          {gpt.account.name && gpt.account.email && <span className="muted"> · {gpt.account.email}</span>}
+        </p>
+      )}
+
+      {connected && (
+        <p className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>
+          Models on your plan:{" "}
+          {gpt.models.length ? gpt.models.map((m) => m.displayName).join(" · ") : "none listed yet"}
+          {gpt.modelsCheckedAt && <> (checked {new Date(gpt.modelsCheckedAt).toLocaleString()})</>}
+        </p>
+      )}
+
+      {gpt.error && gpt.status !== "connecting" && (
+        <p className="tag warn" style={{ height: "auto", padding: "6px 10px", marginTop: 8 }}>
+          {gpt.error.message}
+        </p>
+      )}
+
+      {!connected && (
+        <div style={{ fontSize: 13, marginTop: 8 }}>
+          <p>
+            When you continue, your browser opens OpenAI's sign-in page. Sign in there and allow StudyOS to use your
+            ChatGPT plan. No API key, password or payment is entered in StudyOS. After you approve, StudyOS:
+          </p>
+          <ul className="setup-steps">
+            <li>gets a sign-in token that is encrypted with a key in your Mac's Keychain. It never reaches this page, the logs or Git;</li>
+            <li>asks OpenAI which models your plan includes;</li>
+            <li>
+              sends tutor messages to OpenAI only after you allow it in the tutor. Excerpts from your materials and
+              images each need their own permission. Requests are sent with storage off, and replies count against
+              your ChatGPT plan's usage.
+            </li>
+          </ul>
+          <p className="faint" style={{ fontSize: 12.5 }}>
+            StudyOS never buys credits or changes your subscription. OpenAI may use ChatGPT credits already on your
+            account once the plan limit is reached, so check Manage usage if you don't want that.
+          </p>
+        </div>
+      )}
+
+      <div className="btn-row" style={{ marginTop: 10, flexWrap: "wrap" }}>
+        {gpt.status === "connecting" ? (
+          <button className="btn small" onClick={() => cancel.mutate(undefined, { onError: fail })}>
+            Cancel sign-in
+          </button>
+        ) : !connected || !gpt.sharing ? (
+          <button
+            className="btn primary chatgpt-button"
+            disabled={signIn.isPending}
+            onClick={() =>
+              signIn.mutate(undefined, {
+                onSuccess: () => toast("Finish signing in in the browser window that just opened"),
+                onError: fail,
+              })
+            }
+          >
+            Continue with ChatGPT
+          </button>
+        ) : (
+          <>
+            <button className="btn small" disabled={refresh.isPending} onClick={() => refresh.mutate(undefined, { onError: fail })}>
+              <RefreshCw size={13} /> Refresh models
+            </button>
+            <button
+              className="btn small ghost"
+              onClick={() =>
+                disconnect.mutate(undefined, {
+                  onSuccess: (r) =>
+                    toast(
+                      r.revoked
+                        ? "Signed out of ChatGPT on this Mac"
+                        : "Removed from this Mac, but OpenAI didn't confirm the sign-out. Disconnect StudyOS in ChatGPT Settings too.",
+                      r.revoked ? "info" : "error",
+                    ),
+                  onError: fail,
+                })
+              }
+            >
+              Sign out
+            </button>
+          </>
+        )}
+        <a className="btn small ghost" href={gpt.usageUrl} target="_blank" rel="noopener noreferrer">
+          Manage usage <ExternalLink size={13} />
+        </a>
+      </div>
+
+      {consent && AI_CONSENT_SCOPES.some((s) => consent.consent[s]) && (
+        <div style={{ marginTop: 8, fontSize: 13 }}>
+          <span className="muted">You've allowed: </span>
+          {AI_CONSENT_SCOPES.filter((s) => consent.consent[s]).map((s) => SCOPE_LABEL[s]).join(", ")}
+          <button className="btn ghost small" style={{ marginLeft: 8 }} onClick={() => revoke.mutate("chatgpt")}>
+            Withdraw
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PaidApiSwitch({ data }: { data: AiStatus }) {
+  const set = useSetPaidApi();
+  const toast = useToast();
+  return (
+    <div className="provider-card" style={{ marginTop: 14 }}>
+      <div className="btn-row" style={{ justifyContent: "space-between" }}>
+        <strong>Paid API keys (Anthropic, OpenAI)</strong>
+        <label className="btn-row" style={{ gap: 6, fontSize: 13 }}>
+          <input
+            type="checkbox"
+            checked={data.paidApiEnabled}
+            disabled={set.isPending}
+            onChange={(e) => {
+              const on = e.target.checked;
+              set.mutate(on, {
+                onSuccess: () => toast(on ? "Paid API keys turned on. Spending guards apply." : "Paid API keys turned off"),
+                onError: (er) => toast(errorMessage(er), "error"),
+              });
+            }}
+          />
+          {data.paidApiEnabled ? "On" : "Off"}
+        </label>
+      </div>
+      <p className="faint" style={{ fontSize: 12.5, marginTop: 4 }}>
+        Off by default. While off, StudyOS never sends a request billed per token, even if a key is in{" "}
+        <code className="mono">.env</code>. Claude Pro/Max subscriptions can't power StudyOS: Anthropic only allows
+        apps like this to use an API key, which is billed separately.
+      </p>
+    </div>
   );
 }
 
@@ -329,11 +548,19 @@ function UsageTable({ usage }: { usage: ProviderUsage[] }) {
           <tbody>
             {paid.map((u) => (
               <tr key={u.provider}>
-                <td>{u.provider}</td>
-                <td className="num">{formatUsd(u.today)}</td>
-                <td className="num">{formatUsd(u.last7Days)}</td>
-                <td className="num">{formatUsd(u.month)}</td>
-                <td className="num">{formatUsd(u.allTime)}</td>
+                <td>{PROVIDER_LABEL[u.provider as ProviderId] ?? u.provider}</td>
+                {u.provider === "chatgpt" || u.provider === "ollama" ? (
+                  <td className="num faint" colSpan={4}>
+                    {u.provider === "chatgpt" ? "Included in your ChatGPT plan" : "Free, runs on this Mac"}
+                  </td>
+                ) : (
+                  <>
+                    <td className="num">{formatUsd(u.today)}</td>
+                    <td className="num">{formatUsd(u.last7Days)}</td>
+                    <td className="num">{formatUsd(u.month)}</td>
+                    <td className="num">{formatUsd(u.allTime)}</td>
+                  </>
+                )}
                 <td className="num">{u.requests}</td>
                 <td className="num">
                   {u.inputTokens.toLocaleString()} / {u.outputTokens.toLocaleString()}
