@@ -5,6 +5,7 @@ import {
   ChevronRight,
   ExternalLink,
   Link2,
+  MessageSquareText,
   Pause,
   Play,
   Plus,
@@ -213,6 +214,12 @@ function TopicView({ topic }: { topic: TopicDetail }) {
           </p>
         </div>
         <div className="btn-row">
+          <Link className="btn" to={`/tutor/new?courseId=${topic.course.id}&topicId=${topic.id}&mode=explain`}>
+            <MessageSquareText size={15} /> Ask about this topic
+          </Link>
+          <Link className="btn ghost" to={`/tutor/new?courseId=${topic.course.id}&topicId=${topic.id}&mode=practice`}>
+            Practise
+          </Link>
           {topic.prevTopicId && (
             <Link to={`/topics/${topic.prevTopicId}`} className="btn ghost icon" aria-label="Previous topic">
               <ArrowLeft size={16} />

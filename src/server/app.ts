@@ -5,7 +5,6 @@
 import { and, asc, eq, inArray, max, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import type { ZodType } from "zod";
 import type { ApiError, SessionWithRefs } from "../shared/api";
 import {
   chapterCreateSchema,
@@ -29,14 +28,25 @@ import {
   activity,
   chapters,
   courses,
+  conversations,
+  documentPages,
+  documents,
   examTopics,
   exams,
+  messages,
+  mistakes,
   papers,
   resources,
   studySessions,
   topics,
 } from "./db/schema";
 import { insertOutline } from "./db/seed";
+import { body, idParam, notFound, type RouteContext } from "./http";
+import { createRegistry, type AiRegistry } from "./ai/registry";
+import { createExtractionQueue } from "./materials/store";
+import { registerDocumentRoutes } from "./routes/documents";
+import { registerMistakeRoutes } from "./routes/mistakes";
+import { registerTutorRoutes } from "./routes/tutor";
 import {
   buildExams,
   courseRef,
@@ -50,41 +60,19 @@ import {
 
 export interface AppOptions {
   db: DB;
+  /** Folder holding uploads etc. (the database lives here too in production). */
+  dataDir: string;
+  /** AI providers; defaults to none configured. */
+  ai?: AiRegistry;
   /** Injectable clock so tests can pin "today". */
   now?: () => Date;
 }
 
-function notFound(what: string): never {
-  throw new HTTPException(404, { message: `${what} not found` });
-}
-
-function idParam(raw: string | undefined): number {
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n <= 0) throw new HTTPException(400, { message: "Invalid id" });
-  return n;
-}
-
-async function body<T>(req: { json: () => Promise<unknown> }, schema: ZodType<T>): Promise<T> {
-  let raw: unknown;
-  try {
-    raw = await req.json();
-  } catch {
-    throw new HTTPException(400, { message: "Body must be JSON" });
-  }
-  const parsed = schema.safeParse(raw);
-  if (!parsed.success) {
-    const issues = parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message }));
-    throw new HTTPException(400, {
-      message: issues.map((i) => (i.path ? `${i.path}: ${i.message}` : i.message)).join("; "),
-      cause: issues,
-    });
-  }
-  return parsed.data;
-}
-
-export function createApp({ db, now = () => new Date() }: AppOptions) {
+export function createApp({ db, dataDir, ai = createRegistry([]), now = () => new Date() }: AppOptions) {
   const today = () => todayISO(now());
   const app = new Hono().basePath("/api");
+  const queue = createExtractionQueue(db, dataDir);
+  const ctx: RouteContext = { db, dataDir, now, today, queue, ai };
 
   app.onError((err, c) => {
     if (err instanceof HTTPException) {
@@ -451,12 +439,22 @@ export function createApp({ db, now = () => new Date() }: AppOptions) {
       examTopics: db.select().from(examTopics).all(),
       studySessions: db.select().from(studySessions).orderBy(asc(studySessions.id)).all(),
       activity: db.select().from(activity).orderBy(asc(activity.id)).all(),
+      documents: db.select().from(documents).orderBy(asc(documents.id)).all(),
+      documentPages: db.select().from(documentPages).orderBy(asc(documentPages.id)).all(),
+      conversations: db.select().from(conversations).orderBy(asc(conversations.id)).all(),
+      messages: db.select().from(messages).orderBy(asc(messages.id)).all(),
+      mistakes: db.select().from(mistakes).orderBy(asc(mistakes.id)).all(),
+      note: "Uploaded files themselves are in the data/uploads folder (not included in this JSON).",
     };
     c.header("Content-Disposition", `attachment; filename="studyos-backup-${today()}.json"`);
     return c.json(dump);
   });
 
+  registerDocumentRoutes(app, ctx);
+  registerTutorRoutes(app, ctx);
+  registerMistakeRoutes(app, ctx);
+
   app.notFound((c) => c.json({ error: "Not found" } satisfies ApiError, 404));
 
-  return app;
+  return Object.assign(app, { queue });
 }

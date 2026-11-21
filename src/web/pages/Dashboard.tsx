@@ -13,7 +13,7 @@ import {
 } from "@shared/domain";
 import { CourseDialog, ExamDialog } from "../components/dialogs";
 import { CurriculumBadge, ErrorState, Loading, MasteryStrip, StatusGlyph } from "../components/ui";
-import { useOverview } from "../lib/api";
+import { useMistakes, useOverview } from "../lib/api";
 import { daysLeftLabel, formatDate, greeting, localDate, minutesLabel, pct, relativeTime } from "../lib/format";
 
 export function Dashboard() {
@@ -140,6 +140,8 @@ export function Dashboard() {
             </div>
             <Fortnight days={data.days} today={data.today} />
           </section>
+
+          <DueMistakes />
 
           <section>
             <div className="section-head">
@@ -415,5 +417,42 @@ function ActivityRow({ a }: { a: ActivityItem }) {
         {relativeTime(a.createdAt)}
       </span>
     </Link>
+  );
+}
+
+function DueMistakes() {
+  const { data } = useMistakes({ status: "open", due: true });
+  if (!data?.length) return null;
+  return (
+    <section>
+      <div className="section-head">
+        <h2>Mistakes to revisit</h2>
+        <Link to="/mistakes" className="btn ghost small">
+          Notebook <ArrowRight size={14} />
+        </Link>
+      </div>
+      <div className="list">
+        {data.slice(0, 5).map((m) => (
+          <Link
+            key={m.id}
+            to={`/tutor/new?courseId=${m.course.id}&mode=review${m.topic ? `&topicId=${m.topic.id}` : ""}`}
+            className="list-item"
+            data-color={m.course.color}
+          >
+            <span className="course-dot" />
+            <div className="grow">
+              <div className="title">{m.summary}</div>
+              <div className="sub">
+                {m.course.name}
+                {m.course.code && ` ${m.course.code}`}
+                {m.topic && ` · ${m.topic.title}`}
+                {m.occurrences > 1 && ` · seen ${m.occurrences}×`}
+              </div>
+            </div>
+            <span className="tag warn">Review</span>
+          </Link>
+        ))}
+      </div>
+    </section>
   );
 }

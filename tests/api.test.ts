@@ -13,6 +13,7 @@ import { join } from "node:path";
 const NOW = new Date(2026, 10, 21, 12, 0, 0);
 
 let app: ReturnType<typeof createApp>;
+const TEST_DATA = mkdtempSync(join(tmpdir(), "studyos-test-"));
 let db: ReturnType<typeof openDatabase>;
 
 async function call<T = unknown>(method: string, path: string, body?: unknown) {
@@ -29,7 +30,7 @@ beforeEach(() => {
   db = openDatabase(":memory:");
   seedIfEmpty(db);
   ensureCambridgePapers(db);
-  app = createApp({ db, now: () => NOW });
+  app = createApp({ db, dataDir: TEST_DATA, now: () => NOW });
 });
 
 describe("seed", () => {

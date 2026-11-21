@@ -1,6 +1,13 @@
 /** Response shapes returned by the StudyOS JSON API (`/api/*`). */
 import type {
   ActivityKind,
+  AiConsentScope,
+  DocumentKind,
+  Grounding,
+  MistakeStatus,
+  PageTextOrigin,
+  TextStatus,
+  TutorMode,
   CourseColor,
   Curriculum,
   ExamKind,
@@ -185,3 +192,135 @@ export interface ApiError {
   error: string;
   issues?: { path: string; message: string }[];
 }
+
+// ---------------------------------------------------------------------------
+// Phase 2
+// ---------------------------------------------------------------------------
+
+export interface DocumentInfo {
+  id: number;
+  course: CourseRef;
+  chapter: { id: number; title: string } | null;
+  topic: { id: number; title: string } | null;
+  title: string;
+  kind: DocumentKind;
+  source: string;
+  originalName: string;
+  mime: string;
+  size: number;
+  pageCount: number;
+  textStatus: TextStatus;
+  textError: string;
+  /** Pages that have text (embedded, typed or transcribed). */
+  pagesWithText: number;
+  notes: string;
+  createdAt: string;
+  /** URL that serves the original file (empty for typed text). */
+  fileUrl: string;
+}
+
+export interface DocumentPage {
+  page: number;
+  text: string;
+  origin: PageTextOrigin;
+}
+
+export interface SearchResult {
+  document: { id: number; title: string; kind: DocumentKind; course: CourseRef };
+  page: number;
+  snippet: string;
+}
+
+/** One excerpt offered to the tutor, labelled [S<n>] in the prompt. */
+export interface RetrievedSource {
+  n: number;
+  documentId: number;
+  title: string;
+  page: number;
+  pageCount: number;
+  snippet: string;
+}
+
+export interface ChatMessage {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  mode: TutorMode;
+  attachments: { id: number; title: string; fileUrl: string }[];
+  sources: RetrievedSource[];
+  /** Source numbers the answer actually cited (validated against `sources`). */
+  cited: number[];
+  grounding: Grounding;
+  provider: string;
+  model: string;
+  status: "complete" | "error";
+  error: string;
+  createdAt: string;
+}
+
+export interface ConversationSummary {
+  id: number;
+  course: CourseRef;
+  chapter: { id: number; title: string } | null;
+  topic: { id: number; title: string } | null;
+  mode: TutorMode;
+  title: string;
+  useMaterials: boolean;
+  messageCount: number;
+  updatedAt: string;
+}
+
+export interface Conversation extends ConversationSummary {
+  messages: ChatMessage[];
+  materialsCount: number;
+  curriculum: Curriculum;
+}
+
+export interface ProviderInfo {
+  id: string;
+  label: string;
+  local: boolean;
+  available: boolean;
+  reason?: string;
+  model: string;
+  vision: boolean;
+  dataFlow: string;
+  consent: Partial<Record<AiConsentScope, boolean>> & { at?: string };
+}
+
+export interface AiStatus {
+  providers: ProviderInfo[];
+  /** Explicit choice, or null for automatic. */
+  chosen: string | null;
+  /** Provider that will actually answer right now, or null if none is ready. */
+  active: string | null;
+}
+
+export interface ConsentRequired {
+  error: string;
+  consentRequired: { provider: string; label: string; scopes: AiConsentScope[]; dataFlow: string };
+}
+
+export interface Mistake {
+  id: number;
+  course: CourseRef;
+  topic: { id: number; title: string } | null;
+  conversationId: number | null;
+  summary: string;
+  detail: string;
+  origin: "manual" | "tutor";
+  status: MistakeStatus;
+  occurrences: number;
+  reviewCount: number;
+  lastReviewedAt: string | null;
+  nextReviewOn: string | null;
+  due: boolean;
+  createdAt: string;
+}
+
+/** Server-sent events from POST /api/conversations/:id/messages */
+export type TutorStreamEvent =
+  | { type: "start"; userMessage: ChatMessage; sources: RetrievedSource[]; provider: string; model: string }
+  | { type: "delta"; text: string }
+  | { type: "done"; message: ChatMessage; mistakes: Mistake[] }
+  | { type: "error"; error: string };

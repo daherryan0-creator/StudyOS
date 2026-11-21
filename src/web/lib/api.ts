@@ -11,8 +11,17 @@ import {
   type UseMutationOptions,
 } from "@tanstack/react-query";
 import type {
+  AiStatus,
   ApiError,
   ChapterWithTopics,
+  ConsentRequired,
+  Conversation,
+  ConversationSummary,
+  DocumentInfo,
+  DocumentPage,
+  Mistake,
+  SearchResult,
+  TutorStreamEvent,
   CourseDetail,
   CourseSummary,
   ExamWithCourse,
@@ -24,6 +33,13 @@ import type {
 } from "@shared/api";
 import type { z } from "zod";
 import type {
+  AiConsentScope,
+  conversationCreateSchema,
+  conversationUpdateSchema,
+  documentUpdateSchema,
+  mistakeCreateSchema,
+  mistakeUpdateSchema,
+  textDocumentSchema,
   courseCreateSchema,
   courseUpdateSchema,
   examCreateSchema,
@@ -228,3 +244,191 @@ export const useDeleteExam = () => useApiMutation((id: number) => api.del(`/exam
 export const useLogSession = () =>
   useApiMutation((v: In<typeof sessionCreateSchema>) => api.post<StudySession>("/sessions", v));
 export const useDeleteSession = () => useApiMutation((id: number) => api.del(`/sessions/${id}`));
+
+// ---------------------------------------------------------------------------
+// Phase 2: materials
+// ---------------------------------------------------------------------------
+
+export const useDocuments = (filter: { courseId?: number; curriculum?: string; kind?: string; topicId?: number } = {}) => {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(filter)) if (v !== undefined && v !== "" && v !== "all") qs.set(k, String(v));
+  return useQuery({
+    queryKey: ["documents", filter],
+    queryFn: () => api.get<DocumentInfo[]>(`/documents?${qs}`),
+    // Keep polling while any document is still being processed.
+    refetchInterval: (q) => (q.state.data?.some((d) => d.textStatus === "pending") ? 1500 : false),
+  });
+};
+export const useDocument = (id: number) =>
+  useQuery({
+    queryKey: ["document", id],
+    queryFn: () => api.get<DocumentInfo>(`/documents/${id}`),
+    enabled: Number.isFinite(id),
+    refetchInterval: (q) => (q.state.data?.textStatus === "pending" ? 1500 : false),
+  });
+export const useDocumentPages = (id: number) =>
+  useQuery({
+    queryKey: ["document-pages", id],
+    queryFn: () => api.get<DocumentPage[]>(`/documents/${id}/pages`),
+    enabled: Number.isFinite(id),
+  });
+export const useSearch = (q: string, filter: { courseId?: number; curriculum?: string } = {}) => {
+  const qs = new URLSearchParams({ q });
+  if (filter.courseId) qs.set("courseId", String(filter.courseId));
+  if (filter.curriculum && filter.curriculum !== "all") qs.set("curriculum", filter.curriculum);
+  return useQuery({
+    queryKey: ["search", q, filter],
+    queryFn: () => api.get<SearchResult[]>(`/search?${qs}`),
+    enabled: q.trim().length > 1,
+  });
+};
+
+export async function uploadDocuments(
+  files: File[],
+  meta: { courseId: number; chapterId?: number | null; topicId?: number | null; kind: string; source: string; title?: string },
+): Promise<DocumentInfo[]> {
+  const fd = new FormData();
+  fd.set("courseId", String(meta.courseId));
+  if (meta.chapterId) fd.set("chapterId", String(meta.chapterId));
+  if (meta.topicId) fd.set("topicId", String(meta.topicId));
+  fd.set("kind", meta.kind);
+  fd.set("source", meta.source);
+  if (meta.title && files.length === 1) fd.set("title", meta.title);
+  for (const f of files) fd.append("file", f);
+  const res = await fetch("/api/documents", { method: "POST", body: fd });
+  const data = (await res.json().catch(() => null)) as DocumentInfo[] | ApiError | null;
+  if (!res.ok) throw new ApiRequestError((data as ApiError | null)?.error ?? `Upload failed (${res.status})`, res.status);
+  return data as DocumentInfo[];
+}
+
+export const useUpdateDocument = () =>
+  useApiMutation(({ id, ...v }: { id: number } & In<typeof documentUpdateSchema>) =>
+    api.patch<DocumentInfo>(`/documents/${id}`, v),
+  );
+export const useDeleteDocument = () => useApiMutation((id: number) => api.del(`/documents/${id}`));
+export const useCreateTextDocument = () =>
+  useApiMutation((v: In<typeof textDocumentSchema>) => api.post<DocumentInfo>("/documents/text", v));
+export const useSavePageText = () =>
+  useApiMutation(({ id, page, text }: { id: number; page: number; text: string }) =>
+    api.put<DocumentPage>(`/documents/${id}/pages/${page}`, { text }),
+  );
+
+/** Transcribe a page/image with the AI. May throw a ConsentRequiredError. */
+export async function transcribePage(id: number, page: number, image?: string): Promise<DocumentPage> {
+  const res = await fetch(`/api/documents/${id}/pages/${page}/transcribe`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(image ? { image } : {}),
+  });
+  const data = (await res.json().catch(() => null)) as DocumentPage | ConsentRequired | ApiError | null;
+  if (res.status === 409 && data && "consentRequired" in data) throw new ConsentRequiredError(data);
+  if (!res.ok) throw new ApiRequestError((data as ApiError | null)?.error ?? `Failed (${res.status})`, res.status);
+  return data as DocumentPage;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2: AI tutor
+// ---------------------------------------------------------------------------
+
+export class ConsentRequiredError extends Error {
+  constructor(readonly info: ConsentRequired) {
+    super(info.error);
+  }
+}
+
+export const useAiStatus = () =>
+  useQuery({ queryKey: ["ai-status"], queryFn: () => api.get<AiStatus>("/ai/status"), refetchInterval: 20_000 });
+export const useSetProvider = () => useApiMutation((provider: string) => api.put("/ai/provider", { provider }));
+export const useGrantConsent = () =>
+  useApiMutation((v: { provider: string; scopes: AiConsentScope[] }) => api.post("/ai/consent", v));
+export const useRevokeConsent = () => useApiMutation((provider: string) => api.del(`/ai/consent/${provider}`));
+
+export const useConversations = (courseId?: number) =>
+  useQuery({
+    queryKey: ["conversations", courseId ?? "all"],
+    queryFn: () => api.get<ConversationSummary[]>(`/conversations${courseId ? `?courseId=${courseId}` : ""}`),
+  });
+export const useConversation = (id: number) =>
+  useQuery({
+    queryKey: ["conversation", id],
+    queryFn: () => api.get<Conversation>(`/conversations/${id}`),
+    enabled: Number.isFinite(id),
+  });
+export const useCreateConversation = () =>
+  useApiMutation((v: In<typeof conversationCreateSchema>) => api.post<Conversation>("/conversations", v));
+export const useUpdateConversation = () =>
+  useApiMutation(({ id, ...v }: { id: number } & In<typeof conversationUpdateSchema>) =>
+    api.patch<Conversation>(`/conversations/${id}`, v),
+  );
+export const useDeleteConversation = () => useApiMutation((id: number) => api.del(`/conversations/${id}`));
+
+/**
+ * Send a message and stream the reply (server-sent events over fetch).
+ * Throws ConsentRequiredError (409) or ApiRequestError before streaming starts.
+ */
+export async function streamTutorReply(
+  conversationId: number,
+  input: { content: string; imageDocumentIds?: number[]; revealSolution?: boolean },
+  onEvent: (e: TutorStreamEvent) => void,
+  signal?: AbortSignal,
+) {
+  let res: Response;
+  try {
+    res = await fetch(`/api/conversations/${conversationId}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+      signal,
+    });
+  } catch (e) {
+    if (signal?.aborted) return;
+    throw new ApiRequestError("Can't reach the StudyOS server. Is `npm run dev` running?", 0);
+  }
+  if (!res.headers.get("content-type")?.includes("text/event-stream")) {
+    const data = (await res.json().catch(() => null)) as ConsentRequired | ApiError | null;
+    if (res.status === 409 && data && "consentRequired" in data) throw new ConsentRequiredError(data);
+    throw new ApiRequestError((data as ApiError | null)?.error ?? `Request failed (${res.status})`, res.status);
+  }
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx: number;
+      while ((idx = buf.indexOf("\n\n")) >= 0) {
+        const block = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        const data = block
+          .split("\n")
+          .filter((l) => l.startsWith("data:"))
+          .map((l) => l.slice(5).trimStart())
+          .join("\n");
+        if (data) onEvent(JSON.parse(data) as TutorStreamEvent);
+      }
+    }
+  } catch (e) {
+    if (!signal?.aborted) throw e;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2: mistakes
+// ---------------------------------------------------------------------------
+
+export const useMistakes = (filter: { courseId?: number; status?: string; due?: boolean } = {}) => {
+  const qs = new URLSearchParams();
+  if (filter.courseId) qs.set("courseId", String(filter.courseId));
+  if (filter.status && filter.status !== "all") qs.set("status", filter.status);
+  if (filter.due) qs.set("due", "1");
+  return useQuery({ queryKey: ["mistakes", filter], queryFn: () => api.get<Mistake[]>(`/mistakes?${qs}`) });
+};
+export const useCreateMistake = () =>
+  useApiMutation((v: In<typeof mistakeCreateSchema>) => api.post<Mistake>("/mistakes", v));
+export const useUpdateMistake = () =>
+  useApiMutation(({ id, ...v }: { id: number } & In<typeof mistakeUpdateSchema>) =>
+    api.patch<Mistake>(`/mistakes/${id}`, v),
+  );
+export const useDeleteMistake = () => useApiMutation((id: number) => api.del(`/mistakes/${id}`));

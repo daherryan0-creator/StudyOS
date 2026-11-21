@@ -15,6 +15,20 @@
       "when": 1795271553409,
       "tag": "0001_papers",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795272096676,
+      "tag": "0002_phase2",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1795272097028,
+      "tag": "0003_search_index",
+      "breakpoints": true
     }
   ]
 }

@@ -3,12 +3,18 @@
  * to create a new migration in ./migrations — never edit applied migrations.
  */
 import { sql } from "drizzle-orm";
-import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type {
   ActivityKind,
   CourseColor,
   Curriculum,
+  DocumentKind,
   ExamKind,
+  Grounding,
+  MistakeStatus,
+  PageTextOrigin,
+  TextStatus,
+  TutorMode,
   PaperLevel,
   PaperStatus,
   ResourceKind,
@@ -179,3 +185,123 @@ export const settings = sqliteTable("settings", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),
 });
+
+// ---------------------------------------------------------------------------
+// Phase 2: study materials, AI tutor conversations, mistake notebook
+// ---------------------------------------------------------------------------
+
+/** An imported file (PDF, image) or typed text, stored under data/uploads. */
+export const documents = sqliteTable(
+  "documents",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    courseId: integer("course_id")
+      .notNull()
+      .references(() => courses.id, { onDelete: "cascade" }),
+    chapterId: integer("chapter_id").references(() => chapters.id, { onDelete: "set null" }),
+    topicId: integer("topic_id").references(() => topics.id, { onDelete: "set null" }),
+    title: text("title").notNull(),
+    kind: text("kind").$type<DocumentKind>().notNull().default("notes"),
+    /** Where it came from, e.g. "Textbook", "School platform", "My notebook". */
+    source: text("source").notNull().default(""),
+    originalName: text("original_name").notNull().default(""),
+    /** File name inside data/uploads (sha256 + ext); empty for typed text. */
+    storedName: text("stored_name").notNull().default(""),
+    mime: text("mime").notNull(),
+    size: integer("size").notNull().default(0),
+    sha256: text("sha256").notNull().default(""),
+    pageCount: integer("page_count").notNull().default(1),
+    textStatus: text("text_status").$type<TextStatus>().notNull().default("pending"),
+    textError: text("text_error").notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    createdAt: createdAt(),
+  },
+  (t) => [index("documents_course_idx").on(t.courseId), index("documents_sha_idx").on(t.sha256)],
+);
+
+/** Searchable text of one page (PDF page, or the single "page" of an image/text). */
+export const documentPages = sqliteTable(
+  "document_pages",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    documentId: integer("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    page: integer("page").notNull(),
+    text: text("text").notNull().default(""),
+    /** pdf = embedded text layer, manual = typed by you, ai = transcribed by a vision model. */
+    origin: text("origin").$type<PageTextOrigin>().notNull().default("pdf"),
+    updatedAt: createdAt(),
+  },
+  (t) => [uniqueIndex("document_pages_doc_page_idx").on(t.documentId, t.page)],
+);
+
+export const conversations = sqliteTable(
+  "conversations",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    courseId: integer("course_id")
+      .notNull()
+      .references(() => courses.id, { onDelete: "cascade" }),
+    chapterId: integer("chapter_id").references(() => chapters.id, { onDelete: "set null" }),
+    topicId: integer("topic_id").references(() => topics.id, { onDelete: "set null" }),
+    mode: text("mode").$type<TutorMode>().notNull().default("explain"),
+    title: text("title").notNull().default("New conversation"),
+    useMaterials: integer("use_materials", { mode: "boolean" }).notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: createdAt(),
+  },
+  (t) => [index("conversations_course_idx").on(t.courseId)],
+);
+
+export const messages = sqliteTable(
+  "messages",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    conversationId: integer("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    role: text("role").$type<"user" | "assistant">().notNull(),
+    content: text("content").notNull().default(""),
+    mode: text("mode").$type<TutorMode>().notNull().default("explain"),
+    /** JSON: number[] of image document ids attached by the student. */
+    attachments: text("attachments").notNull().default("[]"),
+    /** JSON: RetrievedSource[] offered to the model for this answer. */
+    sources: text("sources").notNull().default("[]"),
+    /** JSON: number[] — source labels the answer actually cited and that exist. */
+    cited: text("cited").notNull().default("[]"),
+    grounding: text("grounding").$type<Grounding>().notNull().default("none"),
+    provider: text("provider").notNull().default(""),
+    model: text("model").notNull().default(""),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    status: text("status").$type<"complete" | "error">().notNull().default("complete"),
+    error: text("error").notNull().default(""),
+    createdAt: createdAt(),
+  },
+  (t) => [index("messages_conversation_idx").on(t.conversationId)],
+);
+
+/** Mistake notebook: recurring misunderstandings with simple spaced review. */
+export const mistakes = sqliteTable(
+  "mistakes",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    courseId: integer("course_id")
+      .notNull()
+      .references(() => courses.id, { onDelete: "cascade" }),
+    topicId: integer("topic_id").references(() => topics.id, { onDelete: "set null" }),
+    conversationId: integer("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+    summary: text("summary").notNull(),
+    detail: text("detail").notNull().default(""),
+    origin: text("origin").$type<"manual" | "tutor">().notNull().default("manual"),
+    status: text("status").$type<MistakeStatus>().notNull().default("open"),
+    occurrences: integer("occurrences").notNull().default(1),
+    reviewCount: integer("review_count").notNull().default(0),
+    lastReviewedAt: text("last_reviewed_at"),
+    /** Calendar date YYYY-MM-DD when it is next due for review. */
+    nextReviewOn: text("next_review_on"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("mistakes_course_idx").on(t.courseId)],
+);

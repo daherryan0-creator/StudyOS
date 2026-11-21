@@ -80,6 +80,8 @@ export type CourseColor = (typeof COURSE_COLORS)[number];
 
 export const ACTIVITY_KINDS = [
   "paper_status",
+  "document_added",
+  "mistake_logged",
   "course_created",
   "topic_status",
   "session_logged",
@@ -281,4 +283,159 @@ export const sessionCreateSchema = z.object({
   minutes: z.number().int().min(1).max(24 * 60),
   date: isoDate.optional(),
   note: z.string().max(2000).optional().default(""),
+});
+
+// ---------------------------------------------------------------------------
+// Phase 2: study materials
+// ---------------------------------------------------------------------------
+
+export const DOCUMENT_KINDS = [
+  "textbook",
+  "notes",
+  "notebook_scan",
+  "slides",
+  "homework",
+  "worksheet",
+  "worked_solution",
+  "question_image",
+  "exam_recollection",
+  "other",
+] as const;
+export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
+export const DOCUMENT_KIND_LABEL: Record<DocumentKind, string> = {
+  textbook: "Textbook",
+  notes: "Notes",
+  notebook_scan: "Notebook scan / photo",
+  slides: "Lecture slides",
+  homework: "Homework",
+  worksheet: "Worksheet",
+  worked_solution: "Worked solutions",
+  question_image: "Question image",
+  exam_recollection: "Exam question I remember",
+  other: "Other",
+};
+
+/**
+ * pending: queued for extraction · extracted: text available ·
+ * needs_text: no text layer (scan/photo) — transcribe with AI or type it ·
+ * failed: extraction error.
+ */
+export const TEXT_STATUSES = ["pending", "extracted", "needs_text", "failed"] as const;
+export type TextStatus = (typeof TEXT_STATUSES)[number];
+export type PageTextOrigin = "pdf" | "manual" | "ai";
+
+/** File types accepted for upload (HEIC is converted to JPEG locally). */
+export const UPLOAD_MIME: Record<string, string> = {
+  "application/pdf": "pdf",
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/heic": "heic",
+  "image/heif": "heic",
+  "text/plain": "txt",
+  "text/markdown": "md",
+};
+export const MAX_UPLOAD_BYTES = 150 * 1024 * 1024;
+
+export const documentUpdateSchema = z.object({
+  title: z.string().trim().min(1).max(300).optional(),
+  kind: z.enum(DOCUMENT_KINDS).optional(),
+  source: z.string().trim().max(120).optional(),
+  notes: z.string().max(5000).optional(),
+  courseId: z.number().int().positive().optional(),
+  chapterId: z.number().int().positive().nullable().optional(),
+  topicId: z.number().int().positive().nullable().optional(),
+});
+
+export const textDocumentSchema = z.object({
+  courseId: z.number().int().positive(),
+  chapterId: z.number().int().positive().nullable().optional(),
+  topicId: z.number().int().positive().nullable().optional(),
+  title: z.string().trim().min(1).max(300),
+  kind: z.enum(DOCUMENT_KINDS).default("exam_recollection"),
+  source: z.string().trim().max(120).optional().default(""),
+  text: z.string().min(1).max(200_000),
+});
+
+export const pageTextSchema = z.object({ text: z.string().max(200_000) });
+
+// ---------------------------------------------------------------------------
+// Phase 2: AI tutor
+// ---------------------------------------------------------------------------
+
+export const TUTOR_MODES = ["explain", "guided", "practice", "review"] as const;
+export type TutorMode = (typeof TUTOR_MODES)[number];
+export const TUTOR_MODE_LABEL: Record<TutorMode, string> = {
+  explain: "Explain",
+  guided: "Guided Solve",
+  practice: "Exam Practice",
+  review: "Review My Mistakes",
+};
+export const TUTOR_MODE_HINT: Record<TutorMode, string> = {
+  explain: "Clear explanations at your syllabus depth, with follow-ups.",
+  guided: "Hints first. The full solution only when you ask for it.",
+  practice: "Original exam-style questions, marked against a scheme.",
+  review: "Revisit the misunderstandings in your mistake notebook.",
+};
+
+/** materials = cites your imported material; general = general knowledge only. */
+export const GROUNDINGS = ["materials", "general", "none"] as const;
+export type Grounding = (typeof GROUNDINGS)[number];
+
+export const AI_CONSENT_SCOPES = ["chat", "materials", "images"] as const;
+export type AiConsentScope = (typeof AI_CONSENT_SCOPES)[number];
+
+export const conversationCreateSchema = z.object({
+  courseId: z.number().int().positive(),
+  chapterId: z.number().int().positive().nullable().optional(),
+  topicId: z.number().int().positive().nullable().optional(),
+  mode: z.enum(TUTOR_MODES).default("explain"),
+  title: z.string().trim().max(200).optional(),
+  useMaterials: z.boolean().optional(),
+});
+export const conversationUpdateSchema = z.object({
+  mode: z.enum(TUTOR_MODES).optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+  useMaterials: z.boolean().optional(),
+});
+export const sendMessageSchema = z.object({
+  content: z.string().trim().min(1).max(20_000),
+  imageDocumentIds: z.array(z.number().int().positive()).max(6).optional(),
+  /** Guided Solve: the student explicitly asked for the full worked solution. */
+  revealSolution: z.boolean().optional(),
+});
+export const consentSchema = z.object({
+  provider: z.string().min(1).max(40),
+  scopes: z.array(z.enum(AI_CONSENT_SCOPES)).min(1),
+});
+export const providerSelectSchema = z.object({ provider: z.string().min(1).max(40) });
+
+// ---------------------------------------------------------------------------
+// Phase 2: mistake notebook
+// ---------------------------------------------------------------------------
+
+export const MISTAKE_STATUSES = ["open", "resolved"] as const;
+export type MistakeStatus = (typeof MISTAKE_STATUSES)[number];
+/** Days until the next review after the n-th successful review. */
+export const REVIEW_INTERVALS = [1, 3, 7, 14, 30] as const;
+export function nextReviewDate(today: string, reviewCount: number): string {
+  const i = Math.min(reviewCount, REVIEW_INTERVALS.length - 1);
+  return addDays(today, REVIEW_INTERVALS[i]!);
+}
+
+export const mistakeCreateSchema = z.object({
+  courseId: z.number().int().positive(),
+  topicId: z.number().int().positive().nullable().optional(),
+  conversationId: z.number().int().positive().nullable().optional(),
+  summary: z.string().trim().min(1).max(300),
+  detail: z.string().max(5000).optional().default(""),
+});
+export const mistakeUpdateSchema = z.object({
+  summary: z.string().trim().min(1).max(300).optional(),
+  detail: z.string().max(5000).optional(),
+  status: z.enum(MISTAKE_STATUSES).optional(),
+  topicId: z.number().int().positive().nullable().optional(),
+  /** Mark one review done: bumps reviewCount and schedules the next one. */
+  reviewed: z.boolean().optional(),
 });

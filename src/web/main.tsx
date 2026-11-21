@@ -19,6 +19,10 @@ import { ExamsPage } from "./pages/ExamsPage";
 import { HistoryPage } from "./pages/HistoryPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { TopicPage } from "./pages/TopicPage";
+import { DocumentPage } from "./pages/DocumentPage";
+import { LibraryPage } from "./pages/LibraryPage";
+import { MistakesPage } from "./pages/MistakesPage";
+import { TutorPage } from "./pages/TutorPage";
 
 applyTheme(getThemePref());
 watchSystemTheme();
@@ -46,6 +50,11 @@ const router = createBrowserRouter([
       { path: "/exams", element: <ExamsPage /> },
       { path: "/history", element: <HistoryPage /> },
       { path: "/settings", element: <SettingsPage /> },
+      { path: "/tutor", element: <TutorPage /> },
+      { path: "/tutor/:id", element: <TutorPage /> },
+      { path: "/library", element: <LibraryPage /> },
+      { path: "/library/:id", element: <DocumentPage /> },
+      { path: "/mistakes", element: <MistakesPage /> },
       { path: "*", element: <NotFound /> },
     ],
   },

@@ -8,6 +8,7 @@ import {
   FileText,
   Link2,
   ListPlus,
+  MessageSquareText,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -30,6 +31,7 @@ import {
   type TopicStatus,
 } from "@shared/domain";
 import { CourseDialog, ExamDialog, OutlineDialog } from "../components/dialogs";
+import { DocIcon, TextStatusTag, UploadDialog } from "../components/materials";
 import {
   ConfirmDialog,
   CurriculumBadge,
@@ -44,6 +46,7 @@ import {
 } from "../components/ui";
 import {
   useCourse,
+  useDocuments,
   useCreateChapter,
   useCreateTopic,
   useDeleteChapter,
@@ -142,6 +145,9 @@ export function CoursePage() {
             {course.description && <p className="desc">{course.description}</p>}
           </div>
           <div className="btn-row">
+            <Link className="btn primary" to={`/tutor/new?courseId=${course.id}`}>
+              <MessageSquareText size={15} /> Ask the tutor
+            </Link>
             <button className="btn" onClick={() => setOutlineOpen(true)}>
               <Upload size={15} /> Import outline
             </button>
@@ -329,6 +335,8 @@ export function CoursePage() {
           </div>
         )}
       </section>
+
+      <CourseMaterials courseId={course.id} />
 
       <CourseDialog open={editOpen} onClose={() => setEditOpen(false)} course={course} />
       <OutlineDialog
@@ -689,5 +697,55 @@ function TopicRow({ topic, siblings, chapterId }: { topic: TopicLite; siblings: 
         </span>
       </div>
     </div>
+  );
+}
+
+function CourseMaterials({ courseId }: { courseId: number }) {
+  const { data: docs } = useDocuments({ courseId });
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="section">
+      <div className="section-head">
+        <h2>Materials</h2>
+        <div className="btn-row">
+          <Link to="/library" className="btn ghost small">
+            Library
+          </Link>
+          <button className="btn small" onClick={() => setOpen(true)}>
+            <Plus size={14} /> Add material
+          </button>
+        </div>
+      </div>
+      {!docs?.length ? (
+        <p className="faint" style={{ fontSize: 14 }}>
+          No notes or textbooks imported for this course yet. Imported material lets the tutor answer from your own
+          sources, with page references.
+        </p>
+      ) : (
+        <div className="list">
+          {docs.slice(0, 8).map((d) => (
+            <Link key={d.id} to={`/library/${d.id}`} className="list-item">
+              <span className="doc-icon">
+                <DocIcon doc={d} />
+              </span>
+              <div className="grow">
+                <div className="title">{d.title}</div>
+                <div className="sub">
+                  {d.chapter?.title ?? "Whole course"}
+                  {d.source && ` · ${d.source}`}
+                </div>
+              </div>
+              <TextStatusTag status={d.textStatus} pages={d.pageCount} withText={d.pagesWithText} />
+            </Link>
+          ))}
+          {docs.length > 8 && (
+            <Link to="/library" className="faint" style={{ fontSize: 13, padding: "8px 0" }}>
+              + {docs.length - 8} more in the Library
+            </Link>
+          )}
+        </div>
+      )}
+      <UploadDialog open={open} onClose={() => setOpen(false)} defaults={{ courseId }} />
+    </section>
   );
 }

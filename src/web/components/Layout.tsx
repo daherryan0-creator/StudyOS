@@ -3,6 +3,9 @@ import {
   CalendarClock,
   History,
   LayoutDashboard,
+  Library,
+  MessageSquareText,
+  NotebookPen,
   Menu as MenuIcon,
   Plus,
   Settings,
@@ -12,12 +15,13 @@ import { useEffect, useMemo, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import type { TopicDetail } from "@shared/api";
 import { CURRICULA, CURRICULUM_LABEL } from "@shared/domain";
-import { queryClient, useCourses } from "../lib/api";
+import { queryClient, useCourses, useMistakes } from "../lib/api";
 import { pct } from "../lib/format";
 import { CourseDialog, SessionDialog } from "./dialogs";
 
 export function Layout() {
   const { data: courses } = useCourses();
+  const dueMistakes = useMistakes({ status: "open", due: true }).data?.length ?? 0;
   const [drawer, setDrawer] = useState(false);
   const [newCourse, setNewCourse] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
@@ -65,6 +69,16 @@ export function Layout() {
         <nav className="nav">
           <NavLink to="/" end className={navCls}>
             <LayoutDashboard size={16} /> Today
+          </NavLink>
+          <NavLink to="/tutor" className={navCls}>
+            <MessageSquareText size={16} /> AI tutor
+          </NavLink>
+          <NavLink to="/library" className={navCls}>
+            <Library size={16} /> Library
+          </NavLink>
+          <NavLink to="/mistakes" className={navCls}>
+            <NotebookPen size={16} /> Mistakes
+            {!!dueMistakes && <span className="count">{dueMistakes} due</span>}
           </NavLink>
           <NavLink to="/exams" className={navCls}>
             <CalendarClock size={16} /> Exams & plans
@@ -135,9 +149,13 @@ export function Layout() {
             <CalendarClock size={18} />
             Exams
           </NavLink>
-          <NavLink to="/history">
-            <History size={18} />
-            History
+          <NavLink to="/tutor">
+            <MessageSquareText size={18} />
+            Tutor
+          </NavLink>
+          <NavLink to="/library">
+            <Library size={18} />
+            Library
           </NavLink>
           <NavLink to="/settings">
             <Settings size={18} />

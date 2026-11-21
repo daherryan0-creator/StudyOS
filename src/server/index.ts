@@ -10,8 +10,13 @@ import { relative, resolve } from "node:path";
 import { createApp } from "./app";
 import { openDatabase } from "./db/client";
 import { ensureCambridgePapers, seedIfEmpty } from "./db/seed";
+import { documents } from "./db/schema";
+import { registryFromEnv } from "./ai/registry";
+import { eq } from "drizzle-orm";
 
 const ROOT = resolve(import.meta.dirname, "../..");
+// Local secrets/config (never committed). Node's built-in loader; no extra dependency.
+if (existsSync(resolve(ROOT, ".env"))) process.loadEnvFile(resolve(ROOT, ".env"));
 const DATA_DIR = resolve(ROOT, process.env.STUDYOS_DATA_DIR ?? "data");
 const DB_FILE = resolve(DATA_DIR, "studyos.db");
 const isProd = process.env.NODE_ENV === "production";
@@ -22,8 +27,14 @@ if (seedIfEmpty(db)) console.log("Seeded StudyOS with your 8 courses.");
 const withPapers = ensureCambridgePapers(db);
 if (withPapers) console.log(`Added exam papers to ${withPapers} Cambridge course(s).`);
 
+const ai = registryFromEnv();
+const api = createApp({ db, dataDir: DATA_DIR, ai });
+// Resume text extraction that was interrupted by a restart.
+for (const d of db.select({ id: documents.id }).from(documents).where(eq(documents.textStatus, "pending")).all())
+  void api.queue.enqueue(d.id);
+
 const root = new Hono();
-root.route("/", createApp({ db }));
+root.route("/", api);
 
 if (isProd) {
   const dist = resolve(ROOT, "dist");
@@ -37,9 +48,13 @@ if (isProd) {
   root.get("*", (c) => (c.req.path.startsWith("/api/") ? c.json({ error: "Not found" }, 404) : c.html(indexHtml)));
 }
 
-serve({ fetch: root.fetch, port: PORT, hostname: "127.0.0.1" }, (info) => {
+serve({ fetch: root.fetch, port: PORT, hostname: "127.0.0.1" }, async (info) => {
   console.log(`StudyOS ${isProd ? "app" : "API"} on http://127.0.0.1:${info.port}`);
   console.log(`Database: ${DB_FILE}`);
+  for (const p of ai.providers) {
+    const s = await p.status();
+    console.log(`AI ${p.id}: ${s.available ? `ready (${s.model})` : `not ready — ${s.reason}`}`);
+  }
 });
 
 const shutdown = () => {
