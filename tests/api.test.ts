@@ -5,7 +5,7 @@ import { openDatabase } from "../src/server/db/client";
 import { backupDatabase } from "../src/server/db/client";
 import { ensureCambridgePapers, seedIfEmpty } from "../src/server/db/seed";
 import Database from "better-sqlite3";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -278,7 +278,46 @@ describe("papers", () => {
   });
 });
 
+describe("pre-migration backup", () => {
+  it("snapshots an existing database (with its data) before applying pending migrations", () => {
+    const dir = mkdtempSync(join(tmpdir(), "studyos-mig-"));
+    try {
+      const file = join(dir, "studyos.db");
+      // An "old" database: existing data, no migrations recorded yet.
+      const old = new Database(file);
+      old.exec("CREATE TABLE notes_from_before (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes_from_before (body) VALUES ('keep me');");
+      old.close();
+      const logs: string[] = [];
+      const migrated = openDatabase(file, { log: (m) => logs.push(m) });
+      expect(logs[0]).toMatch(/Backed up database before migrating/);
+      const backups = readdirSync(join(dir, "backups"));
+      expect(backups).toHaveLength(1);
+      const snap = new Database(join(dir, "backups", backups[0]!), { readonly: true });
+      expect(snap.pragma("integrity_check", { simple: true })).toBe("ok");
+      expect((snap.prepare("select body from notes_from_before").get() as { body: string }).body).toBe("keep me");
+      snap.close();
+      // Migrated DB has the new schema and still has the old data.
+      expect(migrated.$client.prepare("select count(*) as n from courses").get()).toEqual({ n: 0 });
+      expect((migrated.$client.prepare("select body from notes_from_before").get() as { body: string }).body).toBe("keep me");
+      migrated.$client.close();
+      // Re-opening an up-to-date DB makes no further backup.
+      openDatabase(file).$client.close();
+      expect(readdirSync(join(dir, "backups"))).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("backups", () => {
+  it("POST /backup writes a verified snapshot to data/backups", async () => {
+    const res = await call<{ file: string; integrity: string; courseCount: number }>("POST", "/backup");
+    expect(res.status).toBe(201);
+    expect(res.data.integrity).toBe("ok");
+    expect(res.data.courseCount).toBe(8);
+    expect(readdirSync(join(TEST_DATA, "backups"))).toContain(res.data.file);
+  });
+
   it("writes a consistent, openable snapshot", () => {
     const dir = mkdtempSync(join(tmpdir(), "studyos-bk-"));
     try {

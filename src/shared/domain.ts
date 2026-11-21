@@ -393,8 +393,11 @@ export const conversationCreateSchema = z.object({
   mode: z.enum(TUTOR_MODES).default("explain"),
   title: z.string().trim().max(200).optional(),
   useMaterials: z.boolean().optional(),
+  model: z.string().trim().min(1).max(80).nullable().optional(),
 });
 export const conversationUpdateSchema = z.object({
+  /** Catalog model id; null = use the default model. Switching keeps all history. */
+  model: z.string().trim().min(1).max(80).nullable().optional(),
   mode: z.enum(TUTOR_MODES).optional(),
   title: z.string().trim().min(1).max(200).optional(),
   useMaterials: z.boolean().optional(),
@@ -409,7 +412,7 @@ export const consentSchema = z.object({
   provider: z.string().min(1).max(40),
   scopes: z.array(z.enum(AI_CONSENT_SCOPES)).min(1),
 });
-export const providerSelectSchema = z.object({ provider: z.string().min(1).max(40) });
+export const defaultModelSchema = z.object({ model: z.string().trim().min(1).max(80) });
 
 // ---------------------------------------------------------------------------
 // Phase 2: mistake notebook

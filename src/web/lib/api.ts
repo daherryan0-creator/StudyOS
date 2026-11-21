@@ -22,6 +22,7 @@ import type {
   Mistake,
   SearchResult,
   TutorStreamEvent,
+  UsageLimits,
   CourseDetail,
   CourseSummary,
   ExamWithCourse,
@@ -338,7 +339,10 @@ export class ConsentRequiredError extends Error {
 
 export const useAiStatus = () =>
   useQuery({ queryKey: ["ai-status"], queryFn: () => api.get<AiStatus>("/ai/status"), refetchInterval: 20_000 });
-export const useSetProvider = () => useApiMutation((provider: string) => api.put("/ai/provider", { provider }));
+export const useSetDefaultModel = () => useApiMutation((model: string) => api.put("/ai/default-model", { model }));
+export const useSetLimits = () => useApiMutation((limits: UsageLimits) => api.put<UsageLimits>("/ai/limits", limits));
+export const useBackupNow = () =>
+  useApiMutation(() => api.post<{ file: string; size: number; integrity: string; courseCount: number }>("/backup"));
 export const useGrantConsent = () =>
   useApiMutation((v: { provider: string; scopes: AiConsentScope[] }) => api.post("/ai/consent", v));
 export const useRevokeConsent = () => useApiMutation((provider: string) => api.del(`/ai/consent/${provider}`));

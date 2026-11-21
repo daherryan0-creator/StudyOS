@@ -17,24 +17,35 @@ import {
   consentSchema,
   conversationCreateSchema,
   conversationUpdateSchema,
+  defaultModelSchema,
   nextReviewDate,
-  providerSelectSchema,
   sendMessageSchema,
   type AiConsentScope,
 } from "../../shared/domain";
+import { costOf } from "../../shared/models";
 import type { DB } from "../db/client";
-import { chapters, conversations, courses, documents, messages, mistakes, settings, topics } from "../db/schema";
+import { chapters, conversations, courses, documents, messages, mistakes, topics } from "../db/schema";
 import { body, idParam, notFound, type RouteContext } from "../http";
 import {
-  getActiveProviderId,
   getConsent,
+  getDefaultModelId,
   grantConsent,
   missingConsent,
-  resolveProvider,
+  resolveModel,
   revokeConsent,
-  setActiveProviderId,
+  setDefaultModelId,
 } from "../ai/registry";
-import { ProviderError, type ImageInput } from "../ai/types";
+import { NO_USAGE, ProviderError, type ImageInput } from "../ai/types";
+import {
+  checkBudget,
+  estimateInputTokens,
+  getLimits,
+  limitsSchema,
+  recordUsage,
+  setLimits,
+  usageSummary,
+  worstCaseCost,
+} from "../ai/usage";
 import { storedPath } from "../materials/store";
 import { courseRef, logActivity } from "../services";
 import {
@@ -67,6 +78,11 @@ function toChatMessage(db: DB, m: typeof messages.$inferSelect): ChatMessage {
     grounding: m.grounding,
     provider: m.provider,
     model: m.model,
+    inputTokens: m.inputTokens,
+    cacheReadTokens: m.cacheReadTokens,
+    cacheWriteTokens: m.cacheWriteTokens,
+    outputTokens: m.outputTokens,
+    costUsd: m.costUsd,
     status: m.status,
     error: m.error,
     createdAt: m.createdAt,
@@ -81,6 +97,7 @@ function conversationSummaries(db: DB, where?: ReturnType<typeof eq>): Conversat
       chapterTitle: chapters.title,
       topicTitle: topics.title,
       n: sql<number>`(select count(*) from messages m where m.conversation_id = ${conversations.id})`,
+      cost: sql<number>`(select coalesce(sum(m.cost_usd), 0) from messages m where m.conversation_id = ${conversations.id})`,
     })
     .from(conversations)
     .innerJoin(courses, eq(courses.id, conversations.courseId))
@@ -89,7 +106,7 @@ function conversationSummaries(db: DB, where?: ReturnType<typeof eq>): Conversat
     .where(where)
     .orderBy(desc(conversations.updatedAt), desc(conversations.id))
     .all();
-  return rows.map(({ c, course, chapterTitle, topicTitle, n }) => ({
+  return rows.map(({ c, course, chapterTitle, topicTitle, n, cost }) => ({
     id: c.id,
     course: courseRef(course),
     chapter: c.chapterId && chapterTitle ? { id: c.chapterId, title: chapterTitle } : null,
@@ -97,7 +114,9 @@ function conversationSummaries(db: DB, where?: ReturnType<typeof eq>): Conversat
     mode: c.mode,
     title: c.title,
     useMaterials: c.useMaterials,
+    model: c.model,
     messageCount: Number(n),
+    costUsd: Number(cost),
     updatedAt: c.updatedAt,
   }));
 }
@@ -133,23 +152,36 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
           local: p.local,
           available: s.available,
           reason: s.reason,
-          model: s.model,
-          vision: s.vision,
           dataFlow: p.dataFlow,
           consent: getConsent(db, p.id),
         };
       }),
     );
-    const active = await resolveProvider(db, ai);
-    return c.json({ providers, chosen: getActiveProviderId(db), active: active?.id ?? null } satisfies AiStatus);
+    const models = (await ai.models()).map((m) => {
+      const p = providers.find((x) => x.id === m.provider);
+      return { ...m, available: !!p?.available, reason: p?.available ? undefined : p?.reason };
+    });
+    return c.json({
+      providers,
+      models,
+      defaultModel: getDefaultModelId(db),
+      localOnly: !providers.some((p) => p.available),
+      limits: getLimits(db),
+      usage: usageSummary(db, today()),
+    } satisfies AiStatus);
   });
 
-  app.put("/ai/provider", async (c) => {
-    const { provider } = await body(c.req, providerSelectSchema);
-    if (provider === "auto") db.delete(settings).where(eq(settings.key, "ai.provider")).run();
-    else if (!ai.get(provider)) throw new HTTPException(400, { message: "Unknown provider" });
-    else setActiveProviderId(db, provider);
+  app.put("/ai/default-model", async (c) => {
+    const { model } = await body(c.req, defaultModelSchema);
+    if (!(await ai.models()).some((m) => m.id === model)) throw new HTTPException(400, { message: "Unknown model" });
+    setDefaultModelId(db, model);
     return c.json({ ok: true });
+  });
+
+  app.put("/ai/limits", async (c) => {
+    const limits = await body(c.req, limitsSchema);
+    setLimits(db, limits);
+    return c.json(getLimits(db));
   });
 
   app.post("/ai/consent", async (c) => {
@@ -199,6 +231,7 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
         mode: input.mode,
         title: input.title || "New conversation",
         useMaterials: input.useMaterials ?? true,
+        model: input.model ?? null,
         createdAt: stamp,
         updatedAt: stamp,
       })
@@ -215,6 +248,8 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
   app.patch("/conversations/:id", async (c) => {
     const id = idParam(c.req.param("id"));
     const input = await body(c.req, conversationUpdateSchema);
+    if (input.model && !(await ai.models()).some((m) => m.id === input.model))
+      throw new HTTPException(400, { message: "Unknown model" });
     const res = db.update(conversations).set(input).where(eq(conversations.id, id)).run();
     if (res.changes === 0) notFound("Conversation");
     return c.json(conversationDetail(db, id));
@@ -233,13 +268,9 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
     const conv = db.select().from(conversations).where(eq(conversations.id, id)).get();
     if (!conv) notFound("Conversation");
 
-    const provider = await resolveProvider(db, ai);
-    if (!provider) {
-      throw new HTTPException(503, {
-        message: "No AI model is ready. Open Settings → AI tutor to connect Claude or a local model.",
-      });
-    }
-    const status = await provider.status();
+    const resolved = await resolveModel(db, ai, conv.model);
+    if (!resolved.ok) throw new HTTPException(503, { message: resolved.error });
+    const { provider, model: catalog, apiModel } = resolved;
 
     // Images attached by the student (must be stored image files).
     const imgDocs = imageDocuments(db, input.imageDocumentIds ?? []);
@@ -248,9 +279,9 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
       if (!VISION_MIME.has(d.mime) || !d.storedName)
         throw new HTTPException(400, { message: `“${d.title}” isn't an image the model can read` });
     }
-    if (imgDocs.length && !status.vision) {
+    if (imgDocs.length && !catalog.vision) {
       throw new HTTPException(400, {
-        message: `${provider.label} (${status.model}) can't read images. Transcribe the image in the Library first, or switch to a vision-capable model in Settings.`,
+        message: `${catalog.label} can't read images. Switch model in the chat header, or transcribe the image in the Library first.`,
       });
     }
 
@@ -277,6 +308,17 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
     }));
     const system = buildSystemPrompt(db, conv, conv.mode);
     const history = historyTurns(db, conv.id);
+
+    // Spending guard: refuse before sending if the worst case could exceed a limit.
+    const limits = getLimits(db);
+    const chars =
+      system.length +
+      history.reduce((n, t) => n + t.content.length, 0) +
+      input.content.length +
+      retrieved.texts.reduce((n, t) => n + Math.min(t.length, 1600), 0);
+    const worst = worstCaseCost(catalog, estimateInputTokens(chars, images.length), limits.maxOutputTokens);
+    const over = checkBudget(db, catalog, worst, today());
+    if (over) throw new HTTPException(402, { message: over });
 
     const stamp = now().toISOString();
     const [userRow] = db
@@ -330,13 +372,21 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
         userMessage: toChatMessage(db, userRow!),
         sources: retrieved.sources,
         provider: provider.id,
-        model: status.model,
+        model: catalog.label,
       });
       let raw = "";
-      let model = status.model;
-      let usage = { inputTokens: 0, outputTokens: 0 };
+      let model = apiModel;
+      let usage = NO_USAGE;
+      let costUsd = 0;
+      const record = () => {
+        costUsd = costOf(catalog.price, usage);
+        recordUsage(db, { provider: provider.id, model, purpose: "chat", conversationId: conv.id, usage, costUsd, now: now() });
+      };
       try {
-        for await (const ev of provider.stream({ system, messages: turns, maxTokens: 16000 }, controller.signal)) {
+        for await (const ev of provider.stream(
+          { model: apiModel, system, messages: turns, maxTokens: limits.maxOutputTokens },
+          controller.signal,
+        )) {
           if (ev.type === "text") {
             raw += ev.text;
             await send({ type: "delta", text: ev.text });
@@ -345,6 +395,7 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
             model = ev.model;
           }
         }
+        record();
       } catch (e) {
         const msg = e instanceof ProviderError ? e.message : controller.signal.aborted ? "Stopped" : "The AI request failed";
         const [errRow] = db
@@ -356,7 +407,7 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
             mode: conv.mode,
             sources: JSON.stringify(retrieved.sources),
             provider: provider.id,
-            model,
+            model: apiModel,
             status: "error",
             error: msg,
             createdAt: now().toISOString(),
@@ -381,8 +432,8 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
           grounding: p.grounding,
           provider: provider.id,
           model,
-          inputTokens: usage.inputTokens,
-          outputTokens: usage.outputTokens,
+          ...usage,
+          costUsd,
           createdAt: now().toISOString(),
         })
         .returning()

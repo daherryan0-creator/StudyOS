@@ -25,8 +25,10 @@ import {
   setPageText,
   storedPath,
 } from "../materials/store";
-import { missingConsent, resolveProvider } from "../ai/registry";
-import { ProviderError } from "../ai/types";
+import { costOf } from "../../shared/models";
+import { missingConsent, resolveModel } from "../ai/registry";
+import { NO_USAGE, ProviderError } from "../ai/types";
+import { checkBudget, getLimits, recordUsage, worstCaseCost } from "../ai/usage";
 import { courseRef, logActivity } from "../services";
 
 export function documentInfos(db: DB, where?: SQL): DocumentInfo[] {
@@ -107,7 +109,7 @@ const TRANSCRIBE_PROMPT = `Transcribe all text in this image of a student's stud
 - If something is illegible write [illegible]. Do not solve, explain or add anything else.`;
 
 export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
-  const { db, dataDir, queue, ai } = ctx;
+  const { db, dataDir, queue, ai, now, today } = ctx;
 
   app.get("/documents", (c) => {
     const conds: SQL[] = [];
@@ -308,13 +310,17 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
       if (!m) throw new HTTPException(400, { message: "Send the rendered page as a PNG data URL" });
       image = { mime: m[1]!, data: m[2]! };
     }
-    const provider = await resolveProvider(db, ai);
-    if (!provider) throw new HTTPException(503, { message: "No AI model is ready. Set one up in Settings → AI tutor." });
-    const status = await provider.status();
-    if (!status.vision)
+    // Transcription uses the default model (Settings → AI tutor).
+    const resolved = await resolveModel(db, ai, null);
+    if (!resolved.ok) throw new HTTPException(503, { message: resolved.error });
+    const { provider, model: catalog, apiModel } = resolved;
+    if (!catalog.vision)
       throw new HTTPException(400, {
-        message: `${provider.label} can't read images. Type the text instead, or switch to a vision-capable model.`,
+        message: `${catalog.label} can't read images. Type the text instead, or choose a vision-capable default model.`,
       });
+    const maxTokens = Math.min(getLimits(db).maxOutputTokens, 8000);
+    const over = checkBudget(db, catalog, worstCaseCost(catalog, 2500, maxTokens), today());
+    if (over) throw new HTTPException(402, { message: over });
     const missing = missingConsent(db, provider, ["images"]);
     if (missing.length)
       return c.json(
@@ -325,14 +331,22 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
         409,
       );
     let text = "";
+    let usage = NO_USAGE;
+    let servedBy = apiModel;
     try {
       for await (const ev of provider.stream({
+        model: apiModel,
         system: "You transcribe study materials accurately. Output only the transcription.",
         messages: [{ role: "user", content: TRANSCRIBE_PROMPT, images: [image] }],
-        maxTokens: 8000,
+        maxTokens,
       })) {
         if (ev.type === "text") text += ev.text;
+        else {
+          usage = ev.usage;
+          servedBy = ev.model;
+        }
       }
+      recordUsage(db, { provider: provider.id, model: servedBy, purpose: "transcribe", usage, costUsd: costOf(catalog.price, usage), now: now() });
     } catch (e) {
       throw new HTTPException(502, { message: e instanceof ProviderError ? e.message : "Transcription failed" });
     }

@@ -2293,6 +2293,51 @@ mark {
   border: 1px solid var(--line-strong);
   color: var(--text-2);
 }
+.model-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  border-radius: 99px;
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.model-picker select {
+  border: 0;
+  background: transparent;
+  max-width: 250px;
+  font-size: 12.5px;
+  cursor: pointer;
+  outline: none;
+}
+.model-picker.local {
+  color: var(--st-confident);
+}
+.model-picker.off {
+  color: var(--st-learning);
+  border-color: color-mix(in oklab, var(--st-learning) 40%, transparent);
+}
+.usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin-top: 10px;
+}
+.usage-table th,
+.usage-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.usage-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.limit-input {
+  width: 90px !important;
+}
 .provider-pill.local {
   color: var(--st-confident);
   border-color: color-mix(in oklab, var(--st-confident) 40%, transparent);

@@ -5,6 +5,9 @@
 import type { GenerateRequest, ModelProvider, ProviderStatus, StreamEvent } from "./types";
 import { ProviderError } from "./types";
 
+/** Catalog id for the local model (its real name comes from config). */
+export const LOCAL_MODEL_ID = "local";
+
 export interface OllamaConfig {
   host: string;
   model: string;
@@ -29,7 +32,10 @@ function isLocalHost(url: string) {
   }
 }
 
-export function createOllamaProvider(config: OllamaConfig): ModelProvider {
+export function createOllamaProvider(config: OllamaConfig): ModelProvider & {
+  config: OllamaConfig;
+  hasVision(): Promise<boolean>;
+} {
   const local = isLocalHost(config.host);
   async function installedModels(): Promise<string[] | null> {
     try {
@@ -45,26 +51,22 @@ export function createOllamaProvider(config: OllamaConfig): ModelProvider {
     !!name && list.some((m) => m === name || m === `${name}:latest` || m.split(":")[0] === name);
 
   return {
+    config,
+    async hasVision() {
+      const models = await installedModels();
+      return !!models && has(models, config.visionModel);
+    },
     id: "ollama",
-    label: "Local model (Ollama)",
+    label: "Local (Ollama)",
     local,
     dataFlow: local
       ? "Everything stays on this Mac: messages, excerpts and images are processed by the Ollama app running locally. Nothing is sent to the internet."
       : `Messages, excerpts and images are sent to the Ollama server at ${config.host}.`,
     async status(): Promise<ProviderStatus> {
       const models = await installedModels();
-      if (models === null) {
-        return { available: false, reason: "Ollama isn't running on this Mac", model: config.model, vision: false };
-      }
-      if (!has(models, config.model)) {
-        return {
-          available: false,
-          reason: `Model "${config.model}" isn't downloaded in Ollama yet`,
-          model: config.model,
-          vision: false,
-        };
-      }
-      return { available: true, model: config.model, vision: has(models, config.visionModel) };
+      if (models === null) return { available: false, reason: "Ollama isn't running on this Mac" };
+      if (!has(models, config.model)) return { available: false, reason: `Model "${config.model}" isn't downloaded in Ollama yet` };
+      return { available: true };
     },
     async *stream(req: GenerateRequest, signal?: AbortSignal): AsyncIterable<StreamEvent> {
       const wantsVision = req.messages.some((m) => m.images?.length);
@@ -78,7 +80,7 @@ export function createOllamaProvider(config: OllamaConfig): ModelProvider {
           body: JSON.stringify({
             model,
             stream: true,
-            options: { num_ctx: 16384 },
+            options: { num_ctx: 16384, num_predict: req.maxTokens },
             messages: [
               { role: "system", content: req.system },
               ...req.messages.map((m) => ({
@@ -132,7 +134,7 @@ export function createOllamaProvider(config: OllamaConfig): ModelProvider {
           }
         }
       }
-      yield { type: "done", stopReason: "end_turn", model, usage: { inputTokens, outputTokens } };
+      yield { type: "done", stopReason: "end_turn", model, usage: { inputTokens, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens } };
     },
   };
 }

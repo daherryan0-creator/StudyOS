@@ -1,9 +1,18 @@
-import { Download, Globe, Lock } from "lucide-react";
+import { DatabaseBackup, Download, Globe, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router";
+import type { ProviderUsage, UsageLimits } from "@shared/api";
 import { AI_CONSENT_SCOPES } from "@shared/domain";
-import { Spinner } from "../components/ui";
-import { useAiStatus, useCourses, useRevokeConsent, useSetProvider } from "../lib/api";
+import { formatUsd } from "@shared/models";
+import { Spinner, errorMessage, useToast } from "../components/ui";
+import {
+  useAiStatus,
+  useBackupNow,
+  useCourses,
+  useRevokeConsent,
+  useSetDefaultModel,
+  useSetLimits,
+} from "../lib/api";
 import { applyTheme, getThemePref, type ThemePref } from "../lib/theme";
 
 export function SettingsPage() {
@@ -53,9 +62,12 @@ export function SettingsPage() {
             StudyOS also snapshots the database to <code className="mono">data/backups</code> before every upgrade.
           </p>
         </div>
-        <a className="btn" href="/api/export" download>
-          <Download size={15} /> Export backup
-        </a>
+        <div className="btn-row">
+          <BackupNow />
+          <a className="btn" href="/api/export" download>
+            <Download size={15} /> Export JSON
+          </a>
+        </div>
       </div>
 
       <div className="settings-row">
@@ -106,9 +118,30 @@ export function SettingsPage() {
 
 const SCOPE_LABEL = { chat: "Messages & course context", materials: "Excerpts from your materials", images: "Images" } as const;
 
+const SETUP: Record<string, { steps: string[] }> = {
+  anthropic: {
+    steps: [
+      "Create a key at console.anthropic.com → API keys, and add prepaid credit (you can also set a spend limit there).",
+      "Paste it after ANTHROPIC_API_KEY= in StudyOS's .env file (never in a chat), save, and restart StudyOS.",
+    ],
+  },
+  openai: {
+    steps: [
+      "Create a key at platform.openai.com → API keys (a project key is best), and add prepaid credit. ChatGPT Plus does not cover API use.",
+      "Paste it after OPENAI_API_KEY= in StudyOS's .env file (never in a chat), save, and restart StudyOS.",
+    ],
+  },
+  ollama: {
+    steps: [
+      "Install Ollama for macOS from ollama.com and open it.",
+      "In Terminal run: ollama pull qwen3:8b (about 5 GB). For photos also: ollama pull qwen2.5vl:7b.",
+    ],
+  },
+};
+
 function AiSettings() {
   const { data, isLoading } = useAiStatus();
-  const setProvider = useSetProvider();
+  const setDefault = useSetDefaultModel();
   const revoke = useRevokeConsent();
   const { hash } = useLocation();
   useEffect(() => {
@@ -118,33 +151,32 @@ function AiSettings() {
     <section id="ai" className="settings-row" style={{ display: "block" }}>
       <h3>AI tutor</h3>
       <p>
-        StudyOS can use Claude through the Anthropic API (best quality, billed per use to your Anthropic API account,
-        separate from any Claude subscription) or a free local model through Ollama (private, runs on this Mac,
-        weaker). Keys live only in StudyOS's <code className="mono">.env</code> file on this computer and never reach
-        the browser.
+        Each provider works on its own; connect any one of them. API use is billed per token by Anthropic or OpenAI,
+        separately from Claude or ChatGPT subscriptions. Keys live only in StudyOS's <code className="mono">.env</code>{" "}
+        file on this Mac. They're never shown here, logged, stored in the database or sent to the browser.
       </p>
       {isLoading || !data ? (
         <Spinner />
       ) : (
         <>
-          <div className="segmented" role="group" aria-label="Which AI to use" style={{ margin: "14px 0" }}>
-            <button aria-pressed={!data.chosen} onClick={() => setProvider.mutate("auto")}>
-              Automatic
-            </button>
-            {data.providers.map((p) => (
-              <button key={p.id} aria-pressed={data.chosen === p.id} onClick={() => setProvider.mutate(p.id)}>
-                {p.label}
-              </button>
-            ))}
-          </div>
-          <p className="faint" style={{ fontSize: 13 }}>
-            {data.active
-              ? `Answering now: ${data.providers.find((p) => p.id === data.active)?.label}.`
-              : data.chosen
-                ? "Your chosen provider isn't ready. StudyOS won't switch to a different one on its own."
-                : "No provider is ready yet. Follow one of the setups below."}{" "}
-            Automatic prefers a ready local model, then Claude.
-          </p>
+          {data.localOnly && (
+            <p className="tag warn" style={{ marginTop: 10, height: "auto", padding: "6px 10px" }}>
+              Local-only mode: no provider connected. Everything except AI replies and AI transcription works.
+            </p>
+          )}
+          <label className="field" style={{ maxWidth: 420, marginTop: 14 }}>
+            <span>Default model for new conversations and transcription</span>
+            <select className="select" value={data.defaultModel} onChange={(e) => setDefault.mutate(e.target.value)}>
+              {data.models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label} · {m.role}
+                  {m.available ? "" : " (not connected)"}
+                </option>
+              ))}
+            </select>
+            <small>You can switch model inside any conversation without losing its history.</small>
+          </label>
+
           <div className="provider-grid">
             {data.providers.map((p) => (
               <div key={p.id} className="provider-card">
@@ -152,18 +184,25 @@ function AiSettings() {
                   <strong className="btn-row" style={{ gap: 6 }}>
                     {p.local ? <Lock size={14} /> : <Globe size={14} />} {p.label}
                   </strong>
-                  <span className={p.available ? "tag" : "tag warn"}>{p.available ? "Ready" : "Not set up"}</span>
+                  <span className={p.available ? "tag" : "tag warn"}>{p.available ? "Key configured" : "Not connected"}</span>
                 </div>
                 <p className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>
-                  Model: <span className="mono">{p.model}</span>
-                  {p.vision ? " · reads images" : " · text only"}
-                  {!p.available && p.reason ? ` · ${p.reason}` : ""}
+                  Models:{" "}
+                  {data.models
+                    .filter((m) => m.provider === p.id)
+                    .map((m) => (m.price ? `${m.label} ($${m.price.input}/$${m.price.output} per M tokens)` : m.label))
+                    .join(" · ")}
                 </p>
+                {!p.available && p.reason && (
+                  <p className="faint" style={{ fontSize: 12.5 }}>
+                    {p.reason}
+                  </p>
+                )}
                 <p style={{ fontSize: 13, marginTop: 8 }}>{p.dataFlow}</p>
                 {!p.local && (
                   <div style={{ marginTop: 8, fontSize: 13 }}>
-                    <span className="muted">Allowed: </span>
-                    {AI_CONSENT_SCOPES.filter((s) => p.consent[s]).map((s) => SCOPE_LABEL[s]).join(", ") || "nothing yet (you'll be asked)"}
+                    <span className="muted">You've allowed: </span>
+                    {AI_CONSENT_SCOPES.filter((s) => p.consent[s]).map((s) => SCOPE_LABEL[s]).join(", ") || "nothing yet (you'll be asked first)"}
                     {AI_CONSENT_SCOPES.some((s) => p.consent[s]) && (
                       <button className="btn ghost small" style={{ marginLeft: 8 }} onClick={() => revoke.mutate(p.id)}>
                         Withdraw
@@ -171,35 +210,158 @@ function AiSettings() {
                     )}
                   </div>
                 )}
-                {!p.available && p.id === "anthropic" && (
+                {!p.available && SETUP[p.id] && (
                   <ol className="setup-steps">
-                    <li>
-                      Create an API key at <span className="mono">console.anthropic.com</span> and add prepaid credit (you
-                      can set a monthly spend limit there).
-                    </li>
-                    <li>
-                      In the StudyOS folder, copy <span className="mono">.env.example</span> to{" "}
-                      <span className="mono">.env</span> and set <span className="mono">ANTHROPIC_API_KEY=…</span>. Don't
-                      paste keys into chats.
-                    </li>
-                    <li>Restart StudyOS. Optional: <span className="mono">STUDYOS_ANTHROPIC_MODEL</span> to pick a cheaper model.</li>
-                  </ol>
-                )}
-                {!p.available && p.id === "ollama" && (
-                  <ol className="setup-steps">
-                    <li>Install Ollama for macOS from ollama.com and open it.</li>
-                    <li>
-                      In Terminal run <span className="mono">ollama pull qwen3:8b</span> (about 5 GB). For reading photos,
-                      also <span className="mono">ollama pull qwen2.5vl:7b</span>.
-                    </li>
-                    <li>This page updates by itself once the model is available.</li>
+                    {SETUP[p.id]!.steps.map((s) => (
+                      <li key={s}>{s}</li>
+                    ))}
                   </ol>
                 )}
               </div>
             ))}
           </div>
+
+          <LimitsForm limits={data.limits} />
+          <UsageTable usage={data.usage} />
         </>
       )}
     </section>
+  );
+}
+
+function LimitsForm({ limits }: { limits: UsageLimits }) {
+  const save = useSetLimits();
+  const toast = useToast();
+  const [f, setF] = useState(limits);
+  useEffect(() => setF(limits), [limits]);
+  const num = (v: string) => (v.trim() === "" ? null : Math.max(0, Number(v)));
+  const field = (scope: "daily" | "monthly", p: "anthropic" | "openai") => (
+    <input
+      className="input limit-input tnum"
+      type="number"
+      min={0}
+      step={0.5}
+      placeholder="no limit"
+      value={f[scope][p] ?? ""}
+      onChange={(e) => setF({ ...f, [scope]: { ...f[scope], [p]: num(e.target.value) } })}
+      aria-label={`${scope} ${p} limit in USD`}
+    />
+  );
+  return (
+    <form
+      className="provider-card"
+      style={{ marginTop: 14 }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate(f, { onSuccess: () => toast("Spending limits saved"), onError: (er) => toast(errorMessage(er), "error") });
+      }}
+    >
+      <strong>Spending guards</strong>
+      <p className="faint" style={{ fontSize: 12.5, marginTop: 4 }}>
+        Before each request StudyOS estimates the worst case (estimated input + the full output allowance) and refuses
+        if it could exceed a limit. Estimates come from reported tokens × list prices; your provider's billing page is
+        authoritative, so set a limit there too.
+      </p>
+      <table className="usage-table">
+        <thead>
+          <tr>
+            <th>Limit (USD)</th>
+            <th>Anthropic</th>
+            <th>OpenAI</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Per day</td>
+            <td>{field("daily", "anthropic")}</td>
+            <td>{field("daily", "openai")}</td>
+          </tr>
+          <tr>
+            <td>Per month</td>
+            <td>{field("monthly", "anthropic")}</td>
+            <td>{field("monthly", "openai")}</td>
+          </tr>
+        </tbody>
+      </table>
+      <label className="field" style={{ maxWidth: 320, marginTop: 10 }}>
+        <span>Max output tokens per reply (includes reasoning)</span>
+        <input
+          className="input tnum"
+          type="number"
+          min={256}
+          max={64000}
+          step={256}
+          value={f.maxOutputTokens}
+          onChange={(e) => setF({ ...f, maxOutputTokens: Number(e.target.value) })}
+        />
+      </label>
+      <div className="btn-row" style={{ marginTop: 10 }}>
+        <button className="btn small primary" type="submit" disabled={save.isPending}>
+          Save limits
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function UsageTable({ usage }: { usage: ProviderUsage[] }) {
+  const paid = usage.filter((u) => u.provider !== "ollama" || u.requests > 0);
+  return (
+    <div className="provider-card" style={{ marginTop: 14 }}>
+      <strong>Usage and estimated cost</strong>
+      {paid.length === 0 ? (
+        <p className="faint" style={{ fontSize: 13, marginTop: 6 }}>
+          No AI requests yet.
+        </p>
+      ) : (
+        <table className="usage-table">
+          <thead>
+            <tr>
+              <th>Provider</th>
+              <th className="num">Today</th>
+              <th className="num">7 days</th>
+              <th className="num">This month</th>
+              <th className="num">All time</th>
+              <th className="num">Requests</th>
+              <th className="num">Tokens in / out</th>
+            </tr>
+          </thead>
+          <tbody>
+            {paid.map((u) => (
+              <tr key={u.provider}>
+                <td>{u.provider}</td>
+                <td className="num">{formatUsd(u.today)}</td>
+                <td className="num">{formatUsd(u.last7Days)}</td>
+                <td className="num">{formatUsd(u.month)}</td>
+                <td className="num">{formatUsd(u.allTime)}</td>
+                <td className="num">{u.requests}</td>
+                <td className="num">
+                  {u.inputTokens.toLocaleString()} / {u.outputTokens.toLocaleString()}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+function BackupNow() {
+  const backup = useBackupNow();
+  const toast = useToast();
+  return (
+    <button
+      className="btn"
+      disabled={backup.isPending}
+      onClick={() =>
+        backup.mutate(undefined, {
+          onSuccess: (r) => toast(`Backed up and verified (${r.integrity}): data/backups/${r.file}`),
+          onError: (e) => toast(errorMessage(e), "error"),
+        })
+      }
+    >
+      <DatabaseBackup size={15} /> Back up now
+    </button>
   );
 }

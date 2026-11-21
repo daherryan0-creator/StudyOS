@@ -3,7 +3,7 @@
  * to create a new migration in ./migrations — never edit applied migrations.
  */
 import { sql } from "drizzle-orm";
-import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type {
   ActivityKind,
   CourseColor,
@@ -248,6 +248,8 @@ export const conversations = sqliteTable(
     mode: text("mode").$type<TutorMode>().notNull().default("explain"),
     title: text("title").notNull().default("New conversation"),
     useMaterials: integer("use_materials", { mode: "boolean" }).notNull().default(true),
+    /** Catalog model id chosen for this conversation (null = the default model). Switchable any time. */
+    model: text("model"),
     createdAt: createdAt(),
     updatedAt: createdAt(),
   },
@@ -275,6 +277,10 @@ export const messages = sqliteTable(
     model: text("model").notNull().default(""),
     inputTokens: integer("input_tokens").notNull().default(0),
     outputTokens: integer("output_tokens").notNull().default(0),
+    cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
+    cacheWriteTokens: integer("cache_write_tokens").notNull().default(0),
+    /** Estimated USD cost from reported tokens × catalog price. */
+    costUsd: real("cost_usd").notNull().default(0),
     status: text("status").$type<"complete" | "error">().notNull().default("complete"),
     error: text("error").notNull().default(""),
     createdAt: createdAt(),
@@ -304,4 +310,25 @@ export const mistakes = sqliteTable(
     createdAt: createdAt(),
   },
   (t) => [index("mistakes_course_idx").on(t.courseId)],
+);
+
+/** Ledger of every paid/local AI call (chat replies, transcriptions, tests) for cost tracking and spending guards. */
+export const aiUsage = sqliteTable(
+  "ai_usage",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    purpose: text("purpose").$type<"chat" | "transcribe" | "test">().notNull(),
+    conversationId: integer("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
+    cacheWriteTokens: integer("cache_write_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    costUsd: real("cost_usd").notNull().default(0),
+    /** Calendar date YYYY-MM-DD (local) for daily/monthly limits. */
+    date: text("date").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("ai_usage_date_idx").on(t.provider, t.date)],
 );

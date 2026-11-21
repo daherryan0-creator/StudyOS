@@ -23,7 +23,10 @@ import {
   topicCreateSchema,
   topicUpdateSchema,
 } from "../shared/domain";
-import type { DB } from "./db/client";
+import Database from "better-sqlite3";
+import { statSync } from "node:fs";
+import { basename, join } from "node:path";
+import { backupDatabase, type DB } from "./db/client";
 import {
   activity,
   chapters,
@@ -422,6 +425,21 @@ export function createApp({ db, dataDir, ai = createRegistry([]), now = () => ne
     const res = db.delete(studySessions).where(eq(studySessions.id, idParam(c.req.param("id")))).run();
     if (res.changes === 0) notFound("Session");
     return c.body(null, 204);
+  });
+
+  // ------------------------------------------------------------------ backup
+  /** Snapshot the database to data/backups and verify the copy opens cleanly. */
+  app.post("/backup", (c) => {
+    if (!dataDir) throw new HTTPException(400, { message: "No data folder" });
+    const file = backupDatabase(db.$client, join(dataDir, "backups"), "manual");
+    const copy = new Database(file, { readonly: true });
+    try {
+      const integrity = copy.pragma("integrity_check", { simple: true }) as string;
+      const courseCount = (copy.prepare("select count(*) as n from courses").get() as { n: number }).n;
+      return c.json({ file: basename(file), size: statSync(file).size, integrity, courseCount }, integrity === "ok" ? 201 : 500);
+    } finally {
+      copy.close();
+    }
   });
 
   // ------------------------------------------------------------------ export

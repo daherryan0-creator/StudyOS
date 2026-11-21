@@ -42,6 +42,23 @@ import {
   useUpdateConversation,
 } from "../lib/api";
 import { relativeTime } from "../lib/format";
+import { formatUsd } from "@shared/models";
+import type { ModelInfo } from "@shared/api";
+
+function modelOptionLabel(m: ModelInfo, defaultId: string) {
+  const price = m.price ? " · $" + m.price.input + "/$" + m.price.output : " · free";
+  return m.label + (m.id === defaultId ? " (default)" : "") + price + (m.available ? "" : " · not connected");
+}
+function usageShort(m: ChatMessage) {
+  const input = m.inputTokens + m.cacheReadTokens + m.cacheWriteTokens;
+  return input.toLocaleString() + " in / " + m.outputTokens.toLocaleString() + " out · " + formatUsd(m.costUsd);
+}
+function usageTitle(m: ChatMessage) {
+  return (
+    m.inputTokens.toLocaleString() + " input, " + m.cacheReadTokens.toLocaleString() + " cached, " +
+    m.cacheWriteTokens.toLocaleString() + " cache-write, " + m.outputTokens.toLocaleString() + " output tokens (incl. reasoning)"
+  );
+}
 
 // ------------------------------------------------------------------- helpers
 
@@ -115,6 +132,7 @@ export function TutorPage() {
                 <span className="sub">
                   {c.course.name}
                   {c.course.code && ` ${c.course.code}`} · {TUTOR_MODE_LABEL[c.mode]} · {relativeTime(c.updatedAt)}
+                  {c.costUsd > 0 && " · " + formatUsd(c.costUsd)}
                 </span>
               </span>
             </Link>
@@ -212,7 +230,7 @@ function TutorWelcome() {
           </div>
         ))}
       </div>
-      {ai && !ai.active && <SetupNotice />}
+      {ai?.localOnly && <SetupNotice />}
     </div>
   );
 }
@@ -220,10 +238,11 @@ function TutorWelcome() {
 function SetupNotice() {
   return (
     <div className="empty" style={{ marginTop: 22 }}>
-      <strong>No AI model is connected yet.</strong>
+      <strong>Local-only mode: no AI provider is connected.</strong>
       <span>
-        Conversations, materials and history work now, but replies need a model: Claude (Anthropic API key) or a free
-        local model (Ollama). Nothing is sent anywhere until you set one up and allow it.
+        Courses, materials, search, conversations and the mistake notebook all work. Replies need a model: Claude
+        (ANTHROPIC_API_KEY), GPT-6.2 (OPENAI_API_KEY) or a free local model (Ollama). Each works on its own, and
+        nothing is sent anywhere until you connect one and approve it.
       </span>
       <Link to="/settings#ai" className="btn small">
         Set up the AI tutor
@@ -260,7 +279,8 @@ function ChatView({ id, initialDraft }: { id: number; initialDraft: string }) {
   const bottom = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const activeProvider = ai?.providers.find((p) => p.id === ai.active);
+  const currentModelId = conv?.model ?? ai?.defaultModel ?? null;
+  const currentModel = ai?.models.find((m) => m.id === currentModelId);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "end" });
@@ -339,15 +359,31 @@ function ChatView({ id, initialDraft }: { id: number; initialDraft: string }) {
           </Link>
           {(conv.topic || conv.chapter) && <span className="faint">· {conv.topic?.title ?? conv.chapter?.title}</span>}
           <span className="chat-spacer" />
-          {activeProvider ? (
-            <Link to="/settings#ai" className={clsx("provider-pill", activeProvider.local && "local")} title={activeProvider.dataFlow}>
-              {activeProvider.local ? <Lock size={12} /> : <Globe size={12} />}
-              {activeProvider.local ? "Local" : "Claude"} · {activeProvider.model}
-            </Link>
-          ) : (
-            <Link to="/settings#ai" className="provider-pill off">
-              No AI model connected
-            </Link>
+          {ai && (
+            <label
+              className={clsx("model-picker", currentModel?.provider === "ollama" && "local", currentModel && !currentModel.available && "off")}
+              title="Switch model at any time. History, course context, materials and mistakes stay with this conversation."
+            >
+              {currentModel?.provider === "ollama" ? <Lock size={12} /> : <Globe size={12} />}
+              <select
+                value={currentModelId ?? ""}
+                aria-label="AI model for this conversation"
+                onChange={(e) => {
+                  // Read the choice now: the controlled select resets until the refetch lands.
+                  const chosen = e.target.value;
+                  update.mutate(
+                    { id: conv.id, model: chosen === ai.defaultModel ? null : chosen },
+                    { onSuccess: () => toast(`Next replies use ${ai.models.find((m) => m.id === chosen)?.label}`) },
+                  );
+                }}
+              >
+                {ai.models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {modelOptionLabel(m, ai.defaultModel)}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
           <Menu
             label="Conversation actions"
@@ -425,7 +461,14 @@ function ChatView({ id, initialDraft }: { id: number; initialDraft: string }) {
         <div ref={bottom} />
       </div>
 
-      {!activeProvider && ai && <SetupNotice />}
+      {ai?.localOnly ? (
+        <SetupNotice />
+      ) : currentModel && !currentModel.available ? (
+        <div className="empty" style={{ marginTop: 8 }}>
+          <strong>{currentModel.label} isn't connected.</strong>
+          <span>{currentModel.reason}. Pick a connected model above; your conversation stays as it is.</span>
+        </div>
+      ) : null}
 
       <form
         className="composer"
@@ -635,8 +678,9 @@ function MessageView({ m, onSaveMistake }: { m: ChatMessage; onSaveMistake?: () 
       </div>
       {m.status === "complete" && (
         <div className="msg-meta">
-          <span>
+          <span title={usageTitle(m)}>
             {TUTOR_MODE_LABEL[m.mode]} · {m.model || m.provider}
+            {m.outputTokens > 0 && " · " + usageShort(m)}
           </span>
           {onSaveMistake && (
             <button className="btn ghost small" onClick={onSaveMistake}>

@@ -1,29 +1,57 @@
 /**
- * Which AI providers exist, which one is active, and what the student has
- * consented to send to each. Settings live in the `settings` table.
+ * Providers, the model catalog, the default model, and what the student has
+ * consented to send to each provider. Settings live in the `settings` table.
  */
 import { eq } from "drizzle-orm";
 import type { AiConsentScope } from "../../shared/domain";
+import { DEFAULT_MODEL_ID, MODEL_CATALOG, catalogModel, type CatalogModel } from "../../shared/models";
 import type { DB } from "../db/client";
 import { settings } from "../db/schema";
 import { anthropicConfigFromEnv, createAnthropicProvider } from "./anthropic";
-import { createOllamaProvider, ollamaConfigFromEnv } from "./ollama";
+import { LOCAL_MODEL_ID, createOllamaProvider, ollamaConfigFromEnv } from "./ollama";
+import { createOpenAIProvider, openaiConfigFromEnv } from "./openai";
 import type { ModelProvider } from "./types";
 
 export interface AiRegistry {
   providers: ModelProvider[];
   get(id: string): ModelProvider | undefined;
+  /** Models offered in the picker (static catalog + the local model, if configured). */
+  models(): Promise<CatalogModel[]>;
+  /** Provider API model id for a catalog id (differs only for the local model). */
+  apiModelId(catalogId: string): string;
 }
 
-export function createRegistry(providers: ModelProvider[]): AiRegistry {
-  return { providers, get: (id) => providers.find((p) => p.id === id) };
+export function createRegistry(providers: ModelProvider[], extraModels: CatalogModel[] = []): AiRegistry {
+  return {
+    providers,
+    get: (id) => providers.find((p) => p.id === id),
+    models: async () => [...MODEL_CATALOG.filter((m) => providers.some((p) => p.id === m.provider)), ...extraModels],
+    apiModelId: (id) => id,
+  };
 }
 
 export function registryFromEnv(env: NodeJS.ProcessEnv = process.env): AiRegistry {
-  return createRegistry([
+  const ollama = createOllamaProvider(ollamaConfigFromEnv(env));
+  const base = createRegistry([
     createAnthropicProvider(anthropicConfigFromEnv(env)),
-    createOllamaProvider(ollamaConfigFromEnv(env)),
+    createOpenAIProvider(openaiConfigFromEnv(env)),
+    ollama,
   ]);
+  return {
+    ...base,
+    models: async () => [
+      ...MODEL_CATALOG,
+      {
+        id: LOCAL_MODEL_ID,
+        provider: "ollama",
+        label: `Local: ${ollama.config.model}`,
+        role: "Private, free, runs on this Mac",
+        vision: await ollama.hasVision(),
+        price: null,
+      },
+    ],
+    apiModelId: (id) => (id === LOCAL_MODEL_ID ? ollama.config.model : id),
+  };
 }
 
 function getSetting(db: DB, key: string): string | null {
@@ -36,6 +64,8 @@ function setSetting(db: DB, key: string, value: string | null) {
   }
   db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } }).run();
 }
+
+// ------------------------------------------------------------------ consent
 
 export type Consent = Partial<Record<AiConsentScope, boolean>> & { at?: string };
 
@@ -63,25 +93,34 @@ export function missingConsent(db: DB, provider: ModelProvider, needed: AiConsen
   return needed.filter((s) => !c[s]);
 }
 
-export function getActiveProviderId(db: DB): string | null {
-  return getSetting(db, "ai.provider");
+// ------------------------------------------------------------------- models
+
+export function getDefaultModelId(db: DB): string {
+  return getSetting(db, "ai.defaultModel") ?? DEFAULT_MODEL_ID;
 }
-export function setActiveProviderId(db: DB, id: string) {
-  setSetting(db, "ai.provider", id);
+export function setDefaultModelId(db: DB, id: string) {
+  setSetting(db, "ai.defaultModel", id);
 }
 
+export type Resolved =
+  | { ok: true; model: CatalogModel; provider: ModelProvider; apiModel: string }
+  | { ok: false; error: string };
+
 /**
- * The provider the student chose (only if it is available — never silently
- * switch to a different provider, which could change where data goes).
- * With no choice yet: prefer an available local provider, then any available one.
+ * Resolve a conversation's model (or the default). Never silently switches to
+ * another model/provider: if the chosen one isn't ready, say why.
  */
-export async function resolveProvider(db: DB, registry: AiRegistry): Promise<ModelProvider | null> {
-  const chosen = getActiveProviderId(db);
-  if (chosen) {
-    const p = registry.get(chosen);
-    return p && (await p.status()).available ? p : null;
-  }
-  const ordered = [...registry.providers.filter((p) => p.local), ...registry.providers.filter((p) => !p.local)];
-  for (const p of ordered) if ((await p.status()).available) return p;
-  return null;
+export async function resolveModel(db: DB, registry: AiRegistry, modelId: string | null): Promise<Resolved> {
+  const id = modelId ?? getDefaultModelId(db);
+  const model = (await registry.models()).find((m) => m.id === id) ?? catalogModel(id);
+  if (!model) return { ok: false, error: `Unknown model "${id}". Pick another model in the chat header.` };
+  const provider = registry.get(model.provider);
+  if (!provider) return { ok: false, error: `${model.label} isn't available in this setup.` };
+  const status = await provider.status();
+  if (!status.available)
+    return {
+      ok: false,
+      error: `${model.label} isn't connected: ${status.reason}. Pick another model in the chat header, or connect it in Settings → AI tutor.`,
+    };
+  return { ok: true, model, provider, apiModel: registry.apiModelId(model.id) };
 }

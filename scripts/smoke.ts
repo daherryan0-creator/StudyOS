@@ -11,6 +11,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import Database from "better-sqlite3";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PORT = 4390 + Math.floor(Math.random() * 9);
@@ -32,7 +34,17 @@ function check(name: string, ok: boolean, detail?: unknown) {
 async function startServer(): Promise<ChildProcess> {
   const child = spawn(process.execPath, ["--import", "tsx", "src/server/index.ts"], {
     cwd: ROOT,
-    env: { ...process.env, STUDYOS_DATA_DIR: dataDir, STUDYOS_API_PORT: String(PORT), NODE_ENV: "development" },
+    // Never load the real .env and blank every key: the smoke test can't make paid calls.
+    env: {
+      ...process.env,
+      STUDYOS_SKIP_DOTENV: "1",
+      ANTHROPIC_API_KEY: "",
+      OPENAI_API_KEY: "",
+      OLLAMA_HOST: "http://127.0.0.1:9",
+      STUDYOS_DATA_DIR: dataDir,
+      STUDYOS_API_PORT: String(PORT),
+      NODE_ENV: "development",
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let log = "";
@@ -94,6 +106,43 @@ async function main() {
   const bad = await api("POST", "/sessions", { courseId, minutes: 0 });
   check("invalid session rejected with 400", bad.status === 400);
 
+  // Materials: upload a PDF and wait for local text extraction.
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  pdf.addPage().drawText("Kirchhoff's first law: the sum of currents into a junction is zero.", { x: 40, y: 700, size: 12, font });
+  const pdfBytes = await pdf.save();
+  const fd = new FormData();
+  fd.set("courseId", "7");
+  fd.set("kind", "notes");
+  fd.append("file", new File([new Uint8Array(pdfBytes)], "Smoke circuits.pdf", { type: "application/pdf" }));
+  const up = await fetch(`${BASE}/documents`, { method: "POST", body: fd });
+  const docId = ((await up.json()) as any[])[0]?.id as number;
+  check("upload PDF → 201", up.status === 201 && !!docId);
+  for (let i = 0; i < 40 && (await api("GET", `/documents/${docId}`)).data?.textStatus === "pending"; i++)
+    await new Promise((r) => setTimeout(r, 100));
+  check("text extracted", (await api("GET", `/documents/${docId}`)).data?.textStatus === "extracted");
+
+  // Tutor conversation with a chosen model (no AI call is made).
+  const conv = await api("POST", "/conversations", { courseId: 7, mode: "guided", model: "gpt-6.2-sol" });
+  check("conversation created with model", conv.status === 201 && conv.data?.model === "gpt-6.2-sol");
+  const status = (await api("GET", "/ai/status")).data;
+  check("local-only mode without keys", status?.localOnly === true);
+  const send = await api("POST", `/conversations/${conv.data.id}/messages`, { content: "hello" });
+  check("no provider → message refused before sending (503)", send.status === 503);
+  check("refused message was not stored", (await api("GET", `/conversations/${conv.data.id}`)).data?.messages?.length === 0);
+
+  // Manual backup, verified independently.
+  const bk = await api("POST", "/backup");
+  check("manual backup → 201, integrity ok", bk.status === 201 && bk.data?.integrity === "ok");
+  const backupFile = join(dataDir, "backups", bk.data.file);
+  const snap = new Database(backupFile, { readonly: true });
+  check(
+    "backup contains the new course and document",
+    (snap.prepare("select count(*) as n from courses where name = ?").get("Smoke Biology") as { n: number }).n === 1 &&
+      (snap.prepare("select count(*) as n from documents").get() as { n: number }).n === 1,
+  );
+  snap.close();
+
   await stopServer(server);
   console.log("Run 2: restart and verify persistence");
   server = await startServer();
@@ -106,6 +155,18 @@ async function main() {
   check("status persisted", topic?.status === "reviewing");
   check("session persisted + lastStudiedAt set", topic?.sessions?.[0]?.minutes === 35 && !!topic?.lastStudiedAt);
   check("not re-seeded on restart", ((await api("GET", "/courses")).data as any[]).length === 9);
+  const docAfter = (await api("GET", `/documents/${docId}`)).data;
+  check("document persisted", docAfter?.title === "Smoke circuits" && docAfter?.textStatus === "extracted");
+  const fileRes = await fetch(`${BASE}/documents/${docId}/file`);
+  const served = new Uint8Array(await fileRes.arrayBuffer());
+  check("stored file served byte-identical", served.length === pdfBytes.length && served.every((b, i) => b === pdfBytes[i]));
+  const hits = (await api("GET", "/search?q=kirchhoff%20junction")).data as any[];
+  check("search index persisted (page reference)", hits?.[0]?.document?.id === docId && hits?.[0]?.page === 1);
+  const convAfter = (await api("GET", `/conversations/${conv.data.id}`)).data;
+  check("conversation + chosen model persisted", convAfter?.model === "gpt-6.2-sol" && convAfter?.mode === "guided");
+  const snap2 = new Database(backupFile, { readonly: true });
+  check("backup still valid after restart", snap2.pragma("integrity_check", { simple: true }) === "ok");
+  snap2.close();
 
   const res = await fetch(`${BASE}/export`);
   const dump = (await res.json()) as any;

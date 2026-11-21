@@ -1,4 +1,5 @@
 /** Response shapes returned by the StudyOS JSON API (`/api/*`). */
+import type { CatalogModel } from "./models";
 import type {
   ActivityKind,
   AiConsentScope,
@@ -253,6 +254,11 @@ export interface ChatMessage {
   grounding: Grounding;
   provider: string;
   model: string;
+  inputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  costUsd: number;
   status: "complete" | "error";
   error: string;
   createdAt: string;
@@ -266,7 +272,10 @@ export interface ConversationSummary {
   mode: TutorMode;
   title: string;
   useMaterials: boolean;
+  /** Chosen catalog model id, or null = the default model. */
+  model: string | null;
   messageCount: number;
+  costUsd: number;
   updatedAt: string;
 }
 
@@ -280,20 +289,43 @@ export interface ProviderInfo {
   id: string;
   label: string;
   local: boolean;
+  /** Whether a key/runtime is configured — never the key itself. */
   available: boolean;
   reason?: string;
-  model: string;
-  vision: boolean;
   dataFlow: string;
   consent: Partial<Record<AiConsentScope, boolean>> & { at?: string };
 }
 
+export interface ModelInfo extends CatalogModel {
+  available: boolean;
+  reason?: string;
+}
+
+export interface UsageLimits {
+  maxOutputTokens: number;
+  daily: { anthropic: number | null; openai: number | null };
+  monthly: { anthropic: number | null; openai: number | null };
+}
+
+export interface ProviderUsage {
+  provider: string;
+  today: number;
+  last7Days: number;
+  month: number;
+  allTime: number;
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
 export interface AiStatus {
   providers: ProviderInfo[];
-  /** Explicit choice, or null for automatic. */
-  chosen: string | null;
-  /** Provider that will actually answer right now, or null if none is ready. */
-  active: string | null;
+  models: ModelInfo[];
+  defaultModel: string;
+  /** True when no provider is configured: StudyOS runs in local-only mode. */
+  localOnly: boolean;
+  limits: UsageLimits;
+  usage: ProviderUsage[];
 }
 
 export interface ConsentRequired {

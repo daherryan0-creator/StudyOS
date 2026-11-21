@@ -16,7 +16,8 @@ import { eq } from "drizzle-orm";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 // Local secrets/config (never committed). Node's built-in loader; no extra dependency.
-if (existsSync(resolve(ROOT, ".env"))) process.loadEnvFile(resolve(ROOT, ".env"));
+// STUDYOS_SKIP_DOTENV=1 (used by the smoke test) guarantees real keys are never loaded.
+if (!process.env.STUDYOS_SKIP_DOTENV && existsSync(resolve(ROOT, ".env"))) process.loadEnvFile(resolve(ROOT, ".env"));
 const DATA_DIR = resolve(ROOT, process.env.STUDYOS_DATA_DIR ?? "data");
 const DB_FILE = resolve(DATA_DIR, "studyos.db");
 const isProd = process.env.NODE_ENV === "production";
@@ -53,7 +54,8 @@ serve({ fetch: root.fetch, port: PORT, hostname: "127.0.0.1" }, async (info) => 
   console.log(`Database: ${DB_FILE}`);
   for (const p of ai.providers) {
     const s = await p.status();
-    console.log(`AI ${p.id}: ${s.available ? `ready (${s.model})` : `not ready — ${s.reason}`}`);
+    // Only availability is logged — never key values.
+    console.log(`AI ${p.id}: ${s.available ? "configured" : `not configured — ${s.reason}`}`);
   }
 });
 
