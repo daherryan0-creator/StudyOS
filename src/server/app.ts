@@ -46,6 +46,7 @@ import {
 import { insertOutline } from "./db/seed";
 import { body, idParam, notFound, type RouteContext } from "./http";
 import { createRegistry, type AiRegistry } from "./ai/registry";
+import type { OcrRunner } from "./materials/ocr";
 import { createExtractionQueue } from "./materials/store";
 import { registerDocumentRoutes } from "./routes/documents";
 import { registerMistakeRoutes } from "./routes/mistakes";
@@ -69,12 +70,14 @@ export interface AppOptions {
   ai?: AiRegistry;
   /** Injectable clock so tests can pin "today". */
   now?: () => Date;
+  /** On-device text recognition for scanned pages (macOS); none in tests unless injected. */
+  ocr?: OcrRunner | null;
 }
 
-export function createApp({ db, dataDir, ai = createRegistry([]), now = () => new Date() }: AppOptions) {
+export function createApp({ db, dataDir, ai = createRegistry([]), now = () => new Date(), ocr = null }: AppOptions) {
   const today = () => todayISO(now());
   const app = new Hono().basePath("/api");
-  const queue = createExtractionQueue(db, dataDir);
+  const queue = createExtractionQueue(db, dataDir, ocr);
   const ctx: RouteContext = { db, dataDir, now, today, queue, ai };
 
   app.onError((err, c) => {

@@ -322,7 +322,7 @@ export const DOCUMENT_KIND_LABEL: Record<DocumentKind, string> = {
  */
 export const TEXT_STATUSES = ["pending", "extracted", "needs_text", "failed"] as const;
 export type TextStatus = (typeof TEXT_STATUSES)[number];
-export type PageTextOrigin = "pdf" | "manual" | "ai";
+export type PageTextOrigin = "pdf" | "manual" | "ai" | "ocr";
 
 /** File types accepted for upload (HEIC is converted to JPEG locally). */
 export const UPLOAD_MIME: Record<string, string> = {

@@ -229,8 +229,11 @@ export const documentPages = sqliteTable(
       .references(() => documents.id, { onDelete: "cascade" }),
     page: integer("page").notNull(),
     text: text("text").notNull().default(""),
-    /** pdf = embedded text layer, manual = typed by you, ai = transcribed by a vision model. */
+    /** pdf = embedded text layer, manual = typed by you, ai = transcribed by a vision model,
+     *  ocr = recognised on this Mac (approximate for handwriting). */
     origin: text("origin").$type<PageTextOrigin>().notNull().default("pdf"),
+    /** On-device recognition confidence 0–1 (only for origin "ocr"). */
+    confidence: real("confidence"),
     updatedAt: createdAt(),
   },
   (t) => [uniqueIndex("document_pages_doc_page_idx").on(t.documentId, t.page)],

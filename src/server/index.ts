@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { relative, resolve } from "node:path";
 import { createChatGPTConnection } from "./ai/chatgpt/connection";
+import { createVisionOcr } from "./materials/ocr";
 import { createApp } from "./app";
 import { openDatabase } from "./db/client";
 import { ensureCambridgePapers, seedIfEmpty } from "./db/seed";
@@ -37,7 +38,9 @@ const chatgpt = createChatGPTConnection({
   redirectPort: Number(process.env.STUDYOS_CHATGPT_REDIRECT_PORT ?? 4319),
 });
 const ai = registryFromEnv(process.env, { chatgpt });
-const api = createApp({ db, dataDir: DATA_DIR, ai });
+// Scanned/handwritten pages are read on this Mac (Apple Vision); disable with STUDYOS_OCR=off.
+const ocr = process.env.STUDYOS_OCR === "off" ? null : createVisionOcr(DATA_DIR);
+const api = createApp({ db, dataDir: DATA_DIR, ai, ocr });
 // Resume text extraction that was interrupted by a restart.
 for (const d of db.select({ id: documents.id }).from(documents).where(eq(documents.textStatus, "pending")).all())
   void api.queue.enqueue(d.id);

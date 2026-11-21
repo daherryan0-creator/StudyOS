@@ -31,8 +31,15 @@ import { chatGPTLimitMessage, missingConsent, resolveModel, setChatGPTLimit } fr
 import { NO_USAGE, ProviderError } from "../ai/types";
 import { checkBudget, getLimits, recordUsage, worstCaseCost } from "../ai/usage";
 import { courseRef, logActivity } from "../services";
+import { ocrNeedsCheck } from "../materials/ocr";
 
-export function documentInfos(db: DB, where?: SQL): DocumentInfo[] {
+/** Empty pages, and machine-read pages with low confidence, should be checked by the student. */
+function pageNeedsCheck(text: string, origin: string, confidence: number | null) {
+  if (!text.trim()) return true;
+  return origin === "ocr" && ocrNeedsCheck(text, confidence);
+}
+
+export function documentInfos(db: DB, where?: SQL, ocrAvailable = false): DocumentInfo[] {
   const rows = db
     .select({ d: documents, course: courses, chapterTitle: chapters.title, topicTitle: topics.title })
     .from(documents)
@@ -43,6 +50,18 @@ export function documentInfos(db: DB, where?: SQL): DocumentInfo[] {
     .orderBy(desc(documents.id))
     .all();
   if (!rows.length) return [];
+  const pageRows = db
+    .select({ id: documentPages.documentId, page: documentPages.page, text: documentPages.text, origin: documentPages.origin, confidence: documentPages.confidence })
+    .from(documentPages)
+    .where(inArray(documentPages.documentId, rows.map((r) => r.d.id)))
+    .all();
+  const quality = new Map<number, { machine: number; check: number[] }>();
+  for (const p of pageRows) {
+    const q = quality.get(p.id) ?? { machine: 0, check: [] };
+    if (p.origin === "ocr") q.machine++;
+    if (pageNeedsCheck(p.text, p.origin, p.confidence)) q.check.push(p.page);
+    quality.set(p.id, q);
+  }
   const counts = new Map(
     db
       .select({
@@ -75,6 +94,9 @@ export function documentInfos(db: DB, where?: SQL): DocumentInfo[] {
     textStatus: d.textStatus,
     textError: d.textError,
     pagesWithText: counts.get(d.id) ?? 0,
+    machineReadPages: quality.get(d.id)?.machine ?? 0,
+    pagesToCheck: (quality.get(d.id)?.check ?? []).sort((a, b) => a - b),
+    ocrAvailable: ocrAvailable && (d.mime === "application/pdf" || d.mime.startsWith("image/")),
     notes: d.notes,
     createdAt: d.createdAt,
     fileUrl: d.storedName ? `/api/documents/${d.id}/file` : "",
@@ -124,7 +146,7 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
     if (topicId) conds.push(eq(documents.topicId, topicId));
     if (curriculum === "sabis" || curriculum === "cambridge") conds.push(eq(courses.curriculum, curriculum));
     if (kind && (DOCUMENT_KINDS as readonly string[]).includes(kind)) conds.push(eq(documents.kind, kind as DocumentKind));
-    return c.json(documentInfos(db, conds.length ? and(...conds) : undefined));
+    return c.json(documentInfos(db, conds.length ? and(...conds) : undefined, queue.ocrAvailable));
   });
 
   app.post("/documents", async (c) => {
@@ -169,7 +191,8 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
       }
       const title =
         (files.length === 1 && typeof form.title === "string" && form.title.trim()) ||
-        file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim() ||
+        // "Notes_v2.pdf" → "Notes v2"; keep meaningful hyphens ("Notes - 14 pages", "2026-10-05").
+        file.name.replace(/\.[^.]+$/, "").replace(/_+/g, " ").replace(/\s+/g, " ").trim() ||
         "Untitled";
       const [row] = db
         .insert(documents)
@@ -193,7 +216,7 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
       logActivity(db, "document_added", { courseId, data: { title } });
       void queue.enqueue(row!.id);
     }
-    return c.json(documentInfos(db, inArray(documents.id, created)), 201);
+    return c.json(documentInfos(db, inArray(documents.id, created), queue.ocrAvailable), 201);
   });
 
   /** Typed material, e.g. an exam question you remember. */
@@ -217,11 +240,11 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
       .all();
     setPageText(db, row!.id, 1, input.text, "manual");
     logActivity(db, "document_added", { courseId: input.courseId, data: { title: input.title } });
-    return c.json(documentInfos(db, eq(documents.id, row!.id))[0], 201);
+    return c.json(documentInfos(db, eq(documents.id, row!.id), queue.ocrAvailable)[0], 201);
   });
 
   app.get("/documents/:id", (c) => {
-    const d = documentInfos(db, eq(documents.id, idParam(c.req.param("id"))))[0];
+    const d = documentInfos(db, eq(documents.id, idParam(c.req.param("id"))), queue.ocrAvailable)[0];
     return d ? c.json(d) : notFound("Document");
   });
 
@@ -237,7 +260,7 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
     }
     assertPlacement(db, courseId, input.chapterId, input.topicId);
     db.update(documents).set(input).where(eq(documents.id, id)).run();
-    return c.json(documentInfos(db, eq(documents.id, id))[0]);
+    return c.json(documentInfos(db, eq(documents.id, id), queue.ocrAvailable)[0]);
   });
 
   app.delete("/documents/:id", (c) => {
@@ -273,12 +296,22 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
     const id = idParam(c.req.param("id"));
     if (!db.select({ id: documents.id }).from(documents).where(eq(documents.id, id)).get()) notFound("Document");
     const pages: DocumentPage[] = db
-      .select({ page: documentPages.page, text: documentPages.text, origin: documentPages.origin })
+      .select({ page: documentPages.page, text: documentPages.text, origin: documentPages.origin, confidence: documentPages.confidence })
       .from(documentPages)
       .where(eq(documentPages.documentId, id))
       .orderBy(asc(documentPages.page))
-      .all();
+      .all()
+      .map((p) => ({ ...p, needsCheck: pageNeedsCheck(p.text, p.origin, p.confidence) }));
     return c.json(pages);
+  });
+
+  /** Read pages that still have no text with on-device recognition (nothing leaves the Mac). */
+  app.post("/documents/:id/ocr", (c) => {
+    const id = idParam(c.req.param("id"));
+    if (!db.select({ id: documents.id }).from(documents).where(eq(documents.id, id)).get()) notFound("Document");
+    if (!queue.ocrAvailable) throw new HTTPException(501, { message: "On-device text recognition isn't available on this computer" });
+    void queue.enqueueOcr(id);
+    return c.json({ ok: true }, 202);
   });
 
   /** Save typed/corrected text for one page. */
@@ -290,7 +323,7 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
     if (page > doc.pageCount) throw new HTTPException(400, { message: "No such page" });
     const { text } = await body(c.req, pageTextSchema);
     setPageText(db, id, page, text, "manual");
-    return c.json({ page, text, origin: "manual" } satisfies DocumentPage);
+    return c.json({ page, text, origin: "manual", confidence: null, needsCheck: !text.trim() } satisfies DocumentPage);
   });
 
   /**
@@ -358,7 +391,7 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
     text = text.trim();
     if (!text) throw new HTTPException(502, { message: "The model returned no text" });
     setPageText(db, id, page, text, "ai");
-    return c.json({ page, text, origin: "ai" } satisfies DocumentPage);
+    return c.json({ page, text, origin: "ai", confidence: null, needsCheck: false } satisfies DocumentPage);
   });
 
   app.post("/documents/:id/reextract", (c) => {

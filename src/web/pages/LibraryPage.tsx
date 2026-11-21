@@ -2,7 +2,7 @@ import { Plus, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { CURRICULA, CURRICULUM_LABEL, DOCUMENT_KINDS, DOCUMENT_KIND_LABEL, type Curriculum } from "@shared/domain";
-import { DocIcon, TextStatusTag, UploadDialog, formatBytes } from "../components/materials";
+import { DocIcon, TextStatusTag, uncertainPages, UploadDialog, formatBytes } from "../components/materials";
 import { CurriculumBadge, ErrorState, Loading } from "../components/ui";
 import { useCourses, useDocuments, useSearch } from "../lib/api";
 import { relativeTime } from "../lib/format";
@@ -185,7 +185,7 @@ export function LibraryPage() {
                       {d.size > 0 && ` · ${formatBytes(d.size)}`} · {relativeTime(d.createdAt)}
                     </div>
                   </div>
-                  <TextStatusTag status={d.textStatus} pages={d.pageCount} withText={d.pagesWithText} />
+                  <TextStatusTag status={d.textStatus} pages={d.pageCount} withText={d.pagesWithText} toCheck={uncertainPages(d)} />
                 </Link>
               ))}
             </div>

@@ -15,6 +15,7 @@ import { eq } from "drizzle-orm";
 import { UPLOAD_MIME, type PageTextOrigin, type TextStatus } from "../../shared/domain";
 import type { DB } from "../db/client";
 import { documentPages, documents } from "../db/schema";
+import type { OcrRunner } from "./ocr";
 
 const run = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -154,16 +155,52 @@ export function removeFromIndex(db: DB, documentId: number) {
 }
 
 /** Store text for one page (manual edit or AI transcription) and reindex. */
-export function setPageText(db: DB, documentId: number, page: number, text: string, origin: PageTextOrigin) {
+export function setPageText(
+  db: DB,
+  documentId: number,
+  page: number,
+  text: string,
+  origin: PageTextOrigin,
+  confidence: number | null = null,
+  reindex = true,
+) {
   db.insert(documentPages)
-    .values({ documentId, page, text, origin })
+    .values({ documentId, page, text, origin, confidence })
     .onConflictDoUpdate({
       target: [documentPages.documentId, documentPages.page],
-      set: { text, origin, updatedAt: new Date().toISOString() },
+      set: { text, origin, confidence, updatedAt: new Date().toISOString() },
     })
     .run();
+  if (!reindex) return;
   reindexDocument(db, documentId);
   refreshTextStatus(db, documentId);
+}
+
+/**
+ * Read pages that have no text with on-device recognition (macOS Vision).
+ * Never overwrites typed ("manual") or AI-transcribed pages. Returns pages read.
+ */
+export async function ocrMissingPages(db: DB, dataDir: string, documentId: number, ocr: OcrRunner): Promise<number> {
+  const doc = db.select().from(documents).where(eq(documents.id, documentId)).get();
+  if (!doc?.storedName || !(doc.mime === "application/pdf" || doc.mime.startsWith("image/"))) return 0;
+  const existing = db
+    .select({ page: documentPages.page, text: documentPages.text })
+    .from(documentPages)
+    .where(eq(documentPages.documentId, documentId))
+    .all();
+  const filled = new Set(existing.filter((p) => p.text.trim()).map((p) => p.page));
+  const missing = Array.from({ length: Math.max(1, doc.pageCount) }, (_, i) => i + 1).filter((n) => !filled.has(n));
+  if (!missing.length) return 0;
+  const results = await ocr.run(storedPath(dataDir, doc.storedName), doc.mime === "application/pdf" ? missing : undefined);
+  let read = 0;
+  for (const r of results) {
+    if (!missing.includes(r.page) || !pageHasText(r.text)) continue;
+    setPageText(db, documentId, r.page, r.text, "ocr", Math.round(r.confidence * 1000) / 1000, false);
+    read++;
+  }
+  reindexDocument(db, documentId);
+  refreshTextStatus(db, documentId);
+  return read;
 }
 
 /** needs_text while any page lacks text; extracted once every page has some. */
@@ -184,7 +221,7 @@ export function refreshTextStatus(db: DB, documentId: number) {
  * Extract text for a newly stored document. PDFs: per page via pdf.js.
  * Plain text: one page. Images: no text until transcribed (AI or typed).
  */
-export async function extractDocument(db: DB, dataDir: string, documentId: number) {
+export async function extractDocument(db: DB, dataDir: string, documentId: number, ocr?: OcrRunner | null) {
   const doc = db.select().from(documents).where(eq(documents.id, documentId)).get();
   if (!doc) return;
   try {
@@ -209,8 +246,8 @@ export async function extractDocument(db: DB, dataDir: string, documentId: numbe
       if (text) setPageText(db, documentId, 1, text, "manual");
       db.update(documents).set({ pageCount: 1, textStatus: "extracted" }).where(eq(documents.id, documentId)).run();
     } else {
+      // Images: no embedded text; on-device recognition (below) may read them.
       db.update(documents).set({ pageCount: 1, textStatus: "needs_text" }).where(eq(documents.id, documentId)).run();
-      return;
     }
     reindexDocument(db, documentId);
     refreshTextStatus(db, documentId);
@@ -219,15 +256,37 @@ export async function extractDocument(db: DB, dataDir: string, documentId: numbe
       .set({ textStatus: "failed", textError: e instanceof Error ? e.message.slice(0, 300) : "Extraction failed" })
       .where(eq(documents.id, documentId))
       .run();
+    return;
+  }
+  // Scanned/handwritten pages: read them on this Mac (best effort, never fatal).
+  if (ocr) {
+    try {
+      await ocrMissingPages(db, dataDir, documentId, ocr);
+    } catch (e) {
+      db.update(documents)
+        .set({ textError: e instanceof Error ? e.message.slice(0, 300) : "On-device text recognition failed" })
+        .where(eq(documents.id, documentId))
+        .run();
+    }
   }
 }
 
 /** Serial background queue so a big textbook doesn't block the server. */
-export function createExtractionQueue(db: DB, dataDir: string) {
+export function createExtractionQueue(db: DB, dataDir: string, ocr?: OcrRunner | null) {
   let chain: Promise<void> = Promise.resolve();
   return {
+    ocrAvailable: !!ocr,
     enqueue(documentId: number) {
-      chain = chain.then(() => extractDocument(db, dataDir, documentId)).catch(() => {});
+      chain = chain.then(() => extractDocument(db, dataDir, documentId, ocr)).catch(() => {});
+      return chain;
+    },
+    /** Re-run on-device recognition for pages still without text. */
+    enqueueOcr(documentId: number) {
+      if (!ocr) return chain;
+      chain = chain
+        .then(() => ocrMissingPages(db, dataDir, documentId, ocr))
+        .then(() => {})
+        .catch(() => {});
       return chain;
     },
     idle: () => chain,

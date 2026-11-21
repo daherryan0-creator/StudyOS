@@ -6,7 +6,7 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { RetrievedSource } from "../shared/api";
 import { CURRICULUM_LABEL, PAPER_STATUS_LABEL, isPaperActive, type Grounding, type TutorMode } from "../shared/domain";
 import type { DB } from "./db/client";
-import { chapters, conversations, courses, documents, messages, mistakes, papers, topics } from "./db/schema";
+import { chapters, conversations, courses, documentPages, documents, messages, mistakes, papers, topics } from "./db/schema";
 import { searchChunks } from "./materials/store";
 import type { ChatTurn } from "./ai/types";
 
@@ -124,13 +124,38 @@ export function retrieveSources(
   // Add the topic title so short follow-ups ("why?") still match something relevant.
   let q = query;
   if (conv.topicId) q += " " + (db.select({ t: topics.title }).from(topics).where(eq(topics.id, conv.topicId)).get()?.t ?? "");
-  const hits = searchChunks(db, q, { documentIds: docs.map((d) => d.id), limit });
+  // Students often have the same notes twice (re-downloads, overlapping scans): drop
+  // near-identical excerpts so the sources stay varied.
+  const words = (t: string) => new Set(t.toLowerCase().split(/\W+/).filter((w) => w.length > 2));
+  const kept: Set<string>[] = [];
+  const hits = searchChunks(db, q, { documentIds: docs.map((d) => d.id), limit: limit * 3 })
+    .filter((h) => {
+      const w = words(h.text);
+      const dup = kept.some((k) => {
+        let same = 0;
+        for (const x of w) if (k.has(x)) same++;
+        return same / Math.max(1, Math.max(w.size, k.size)) > 0.8;
+      });
+      if (!dup) kept.push(w);
+      return !dup;
+    })
+    .slice(0, limit);
   const byId = new Map(docs.map((d) => [d.id, d]));
   const sources: RetrievedSource[] = [];
   const texts: string[] = [];
+  const origins = new Map(
+    db
+      .select({ id: documentPages.documentId, page: documentPages.page, origin: documentPages.origin })
+      .from(documentPages)
+      .where(inArray(documentPages.documentId, [...new Set(hits.map((h) => h.documentId))].concat(-1)))
+      .all()
+      .map((p) => [`${p.id}:${p.page}`, p.origin]),
+  );
   hits.forEach((h, i) => {
     const d = byId.get(h.documentId)!;
+    const machineRead = origins.get(`${h.documentId}:${h.page}`) === "ocr";
     sources.push({
+      ...(machineRead ? { machineRead } : {}),
       n: i + 1,
       documentId: h.documentId,
       title: d.title,
@@ -148,7 +173,11 @@ export function formatSourcesBlock(sources: RetrievedSource[], texts: string[]):
   const body = sources
     .map(
       (s, i) =>
-        `[S${s.n}] "${s.title}"${s.pageCount > 1 ? `, page ${s.page} of ${s.pageCount}` : ""}\n<excerpt>\n${texts[i]!.slice(0, 1600)}\n</excerpt>`,
+        `[S${s.n}] "${s.title}"${s.pageCount > 1 ? `, page ${s.page} of ${s.pageCount}` : ""}${
+          s.machineRead
+            ? " (machine-read from the student's handwriting/scan: wording and especially maths may be garbled. Use it only to see what the page covers; don't quote formulas from it as exact, and tell the student to check the page)"
+            : ""
+        }\n<excerpt>\n${texts[i]!.slice(0, 1600)}\n</excerpt>`,
     )
     .join("\n\n");
   return `<sources>\n${body}\n</sources>`;

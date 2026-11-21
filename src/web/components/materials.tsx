@@ -21,13 +21,35 @@ export function DocIcon({ doc, size = 15 }: { doc: Pick<DocumentInfo, "mime">; s
   return doc.mime.startsWith("image/") ? <ImageIcon size={size} /> : <FileText size={size} />;
 }
 
-export function TextStatusTag({ status, pages, withText }: { status: TextStatus; pages: number; withText: number }) {
+/** Machine-read pages that should be checked (excludes pages with no text at all). */
+export function uncertainPages(d: { pageCount: number; pagesWithText: number; pagesToCheck: number[] }) {
+  return Math.max(0, d.pagesToCheck.length - (d.pageCount - d.pagesWithText));
+}
+
+export function TextStatusTag({
+  status,
+  pages,
+  withText,
+  toCheck = 0,
+}: {
+  status: TextStatus;
+  pages: number;
+  withText: number;
+  /** Pages machine-read unreliably (still need checking). */
+  toCheck?: number;
+}) {
   if (status === "pending") return <span className="tag">Reading text…</span>;
   if (status === "failed") return <span className="tag warn">Text extraction failed</span>;
   if (status === "needs_text")
     return (
       <span className="tag warn" title="Scans and photos have no text layer. Transcribe them so the tutor can use them.">
         {withText === 0 ? "No text yet: transcribe" : pages - withText === 1 ? "1 page needs text" : `${pages - withText} pages need text`}
+      </span>
+    );
+  if (toCheck > 0)
+    return (
+      <span className="tag" title="Read from scans on this Mac. Some pages may contain recognition errors.">
+        Searchable · {toCheck === 1 ? "1 page" : `${toCheck} pages`} to check
       </span>
     );
   return <span className="tag">Searchable</span>;

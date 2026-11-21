@@ -344,6 +344,7 @@ export const useAiStatus = () =>
     // Poll quickly while the student finishes ChatGPT sign-in in the browser.
     refetchInterval: (q) => (q.state.data?.chatgpt?.status === "connecting" ? 1500 : 20_000),
   });
+export const useOcrDocument = () => useApiMutation((id: number) => api.post(`/documents/${id}/ocr`));
 export const useSetPaidApi = () => useApiMutation((enabled: boolean) => api.put("/ai/paid-api", { enabled }));
 export const useChatGPTSignIn = () => useApiMutation(() => api.post("/chatgpt/sign-in"));
 export const useChatGPTCancel = () => useApiMutation(() => api.post("/chatgpt/cancel"));

@@ -212,8 +212,14 @@ export interface DocumentInfo {
   pageCount: number;
   textStatus: TextStatus;
   textError: string;
-  /** Pages that have text (embedded, typed or transcribed). */
+  /** Pages that have text (embedded, typed, transcribed or read on this Mac). */
   pagesWithText: number;
+  /** Pages whose text was recognised on this Mac (approximate for handwriting). */
+  machineReadPages: number;
+  /** Page numbers that couldn't be read reliably and should be checked or retyped. */
+  pagesToCheck: number[];
+  /** Whether on-device recognition is available on this computer. */
+  ocrAvailable: boolean;
   notes: string;
   createdAt: string;
   /** URL that serves the original file (empty for typed text). */
@@ -224,6 +230,10 @@ export interface DocumentPage {
   page: number;
   text: string;
   origin: PageTextOrigin;
+  /** On-device recognition confidence 0–1 (origin "ocr" only). */
+  confidence: number | null;
+  /** True when the page has no usable text or was machine-read unreliably. */
+  needsCheck: boolean;
 }
 
 export interface SearchResult {
@@ -240,6 +250,8 @@ export interface RetrievedSource {
   page: number;
   pageCount: number;
   snippet: string;
+  /** Text was machine-read from handwriting/scans: approximate, check the page. */
+  machineRead?: boolean;
 }
 
 export interface ChatMessage {

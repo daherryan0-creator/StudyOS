@@ -1,4 +1,4 @@
-import { ChevronRight, MessageSquareText, Pencil, Sparkles, Trash2 } from "lucide-react";
+import { ChevronRight, MessageSquareText, Pencil, ScanText, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -6,7 +6,7 @@ import type { ConsentRequired } from "@shared/api";
 import { CURRICULUM_LABEL, DOCUMENT_KINDS, DOCUMENT_KIND_LABEL, type DocumentKind } from "@shared/domain";
 import { Markdown } from "../components/Markdown";
 import { PdfViewer, type PdfViewerHandle } from "../components/PdfViewer";
-import { ConsentDialog, TextStatusTag, formatBytes } from "../components/materials";
+import { ConsentDialog, TextStatusTag, uncertainPages, formatBytes } from "../components/materials";
 import { ConfirmDialog, ErrorState, Loading, Spinner, errorMessage, useToast } from "../components/ui";
 import {
   ConsentRequiredError,
@@ -16,12 +16,18 @@ import {
   useDeleteDocument,
   useDocument,
   useDocumentPages,
+  useOcrDocument,
   useSavePageText,
   useUpdateDocument,
 } from "../lib/api";
 import { relativeTime } from "../lib/format";
 
-const ORIGIN_LABEL = { pdf: "Text from the PDF", manual: "Typed by you", ai: "Transcribed by AI (check it)" } as const;
+const ORIGIN_LABEL = {
+  pdf: "Text from the PDF",
+  manual: "Typed by you",
+  ai: "Transcribed by AI (check it)",
+  ocr: "Read on this Mac",
+} as const;
 
 export function DocumentPage() {
   const id = Number(useParams().id);
@@ -38,6 +44,7 @@ export function DocumentPage() {
   const update = useUpdateDocument();
   const del = useDeleteDocument();
   const savePage = useSavePageText();
+  const ocr = useOcrDocument();
   const createConv = useCreateConversation();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -106,7 +113,7 @@ export function DocumentPage() {
           </p>
         </div>
         <div className="btn-row">
-          <TextStatusTag status={doc.textStatus} pages={doc.pageCount} withText={doc.pagesWithText} />
+          <TextStatusTag status={doc.textStatus} pages={doc.pageCount} withText={doc.pagesWithText} toCheck={uncertainPages(doc)} />
           <button className="btn" onClick={askTutor} disabled={createConv.isPending}>
             <MessageSquareText size={15} /> Ask the tutor
           </button>
@@ -185,8 +192,33 @@ export function DocumentPage() {
         <aside className="side-card page-text">
           <h3>
             {doc.pageCount > 1 ? `Page ${page} text` : "Text"}
-            {current && current.text && <span className="faint" style={{ fontWeight: 400, fontSize: 12 }}>{ORIGIN_LABEL[current.origin]}</span>}
+            {current && current.text && (
+              <span className="faint" style={{ fontWeight: 400, fontSize: 12 }}>
+                {ORIGIN_LABEL[current.origin]}
+                {current.origin === "ocr" && current.confidence !== null && ` · ${Math.round(current.confidence * 100)}% confidence`}
+              </span>
+            )}
           </h3>
+          {current?.origin === "ocr" && (
+            <p className={current.needsCheck ? "tag warn" : "tag"} style={{ height: "auto", padding: "6px 10px", marginBottom: 8, whiteSpace: "normal" }}>
+              {current.needsCheck
+                ? "Couldn't read this page reliably. Check it against the original, or type or transcribe it."
+                : "Read from a scan on this Mac. It's good for search, but handwriting and maths may be wrong, so check before relying on it."}
+            </p>
+          )}
+          {doc.pagesToCheck.length > 0 && (
+            <p className="faint" style={{ fontSize: 12.5, marginBottom: 8 }}>
+              Pages to check: {doc.pagesToCheck.slice(0, 30).map((n, i) => (
+                <span key={n}>
+                  {i > 0 && ", "}
+                  <button className="link-button" onClick={() => setPage(n)}>
+                    {n}
+                  </button>
+                </span>
+              ))}
+              {doc.pagesToCheck.length > 30 && ` and ${doc.pagesToCheck.length - 30} more`}
+            </p>
+          )}
           {doc.textStatus === "pending" ? (
             <p className="faint btn-row">
               <Spinner /> Reading text…
@@ -214,7 +246,7 @@ export function DocumentPage() {
             </>
           ) : text ? (
             <div className="page-text-body">
-              {current?.origin === "pdf" ? <div className="plain-text">{text}</div> : <Markdown source={text} />}
+              {current?.origin === "pdf" || current?.origin === "ocr" ? <div className="plain-text">{text}</div> : <Markdown source={text} />}
             </div>
           ) : (
             <p className="faint" style={{ fontSize: 13.5 }}>
@@ -225,6 +257,20 @@ export function DocumentPage() {
           )}
           {!editing && doc.textStatus !== "pending" && (
             <div className="btn-row" style={{ marginTop: 12 }}>
+              {(isImage || isPdf) && doc.ocrAvailable && doc.pagesWithText < doc.pageCount && (
+                <button
+                  className="btn small"
+                  disabled={ocr.isPending}
+                  onClick={() =>
+                    ocr.mutate(doc.id, {
+                      onSuccess: () => toast("Reading pages without text on this Mac. Nothing is uploaded."),
+                      onError: (e) => toast(errorMessage(e), "error"),
+                    })
+                  }
+                >
+                  <ScanText size={14} /> Read on this Mac
+                </button>
+              )}
               {(isImage || isPdf) && (
                 <button className="btn small" onClick={() => void transcribe()} disabled={transcribing}>
                   {transcribing ? <Spinner /> : <Sparkles size={14} />} {text ? "Re-transcribe with AI" : "Transcribe with AI"}

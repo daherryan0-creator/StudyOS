@@ -2623,3 +2623,16 @@ mark {
     display: none;
   }
 }
+
+.link-button {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--text-2);
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+.link-button:hover {
+  color: var(--text);
+}
