@@ -6,7 +6,7 @@ import type { ConsentRequired } from "@shared/api";
 import { CURRICULUM_LABEL, DOCUMENT_KINDS, DOCUMENT_KIND_LABEL, type DocumentKind } from "@shared/domain";
 import { Markdown } from "../components/Markdown";
 import { PdfViewer, type PdfViewerHandle } from "../components/PdfViewer";
-import { ConsentDialog, TextStatusTag, uncertainPages, formatBytes } from "../components/materials";
+import { ConsentDialog, TextStatusTag, formatBytes, needsClassificationReview, uncertainPages } from "../components/materials";
 import { ConfirmDialog, ErrorState, Loading, Spinner, errorMessage, useToast } from "../components/ui";
 import {
   ConsentRequiredError,
@@ -131,6 +131,15 @@ export function DocumentPage() {
           </button>
         </div>
       </header>
+
+      {doc.notes && (
+        <p
+          className={needsClassificationReview(doc) ? "tag warn" : "faint"}
+          style={{ height: "auto", padding: "8px 12px", marginBottom: 14, whiteSpace: "normal", lineHeight: 1.45 }}
+        >
+          {doc.notes}
+        </p>
+      )}
 
       {meta && (
         <section className="panel panel-pad" style={{ marginBottom: 18 }}>

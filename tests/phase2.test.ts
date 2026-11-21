@@ -148,10 +148,45 @@ describe("helpers", () => {
     );
     expect(p.cited).toEqual([1]);
     expect(p.removedCitations).toBe(1);
-    expect(p.content).toBe("Yes [S1] and .");
+    expect(p.content).toBe("Yes [S1] and.");
     expect(p.grounding).toBe("materials");
     expect(p.mistakes).toEqual([{ topic: "Gravitational fields", summary: "You treat potential as positive." }]);
     expect(postProcess("No sources used.", sources).grounding).toBe("general");
+  });
+});
+
+describe("citation support check", () => {
+  // Modelled on a real answer: the excerpt states the rules; the tutor added its own example.
+  const excerpt =
+    "Angular velocity, speed and acceleration: omega z = d theta / dt, angular speed = |omega z|. The right-hand rule gives the angular-velocity direction: curl fingers with the turn; thumb points along the axis. Same signs of omega z and alpha z mean speeding up; opposite signs mean slowing down.";
+  const sources = [{ n: 2, documentId: 11, title: "Study guide", page: 5, pageCount: 19, snippet: "" }];
+
+  it("keeps citations whose sentence the excerpt supports", () => {
+    const p = postProcess("Curl the fingers of your right hand with the turn; the thumb points along the axis [S2].", sources, [excerpt]);
+    expect(p.cited).toEqual([2]);
+    expect(p.unsupportedCitations).toBe(0);
+  });
+
+  it("removes citations from the tutor's own worked example (numbers not in the excerpt)", () => {
+    const raw =
+      "Same signs mean the wheel speeds up [S2].\n\n**Example:** A wheel turns clockwise through 6 rad in 3 s, so the average angular velocity is -2 rad/s along the axis by the right-hand rule [S2].";
+    const p = postProcess(raw, sources, [excerpt]);
+    expect(p.unsupportedCitations).toBe(1);
+    expect(p.content).toContain("speeds up [S2].");
+    expect(p.content).toMatch(/along the axis by the right-hand rule\.$/);
+    expect(p.cited).toEqual([2]);
+  });
+
+  it("checks the sentence before a marker placed after the full stop", () => {
+    const p = postProcess("- **Same signs**: the wheel **speeds up**. [S2]\n- **Opposite signs**: it **slows down**. [S2]", sources, [excerpt]);
+    expect(p.unsupportedCitations).toBe(0);
+    expect(p.cited).toEqual([2]);
+  });
+
+  it("removes citations attached to unrelated sentences", () => {
+    const p = postProcess("Electric potential energy depends on charge and separation [S2].", sources, [excerpt]);
+    expect(p.unsupportedCitations).toBe(1);
+    expect(p.grounding).toBe("general");
   });
 });
 

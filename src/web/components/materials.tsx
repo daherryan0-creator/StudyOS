@@ -26,6 +26,9 @@ export function uncertainPages(d: { pageCount: number; pagesWithText: number; pa
   return Math.max(0, d.pagesToCheck.length - (d.pageCount - d.pagesWithText));
 }
 
+/** Documents whose SABIS/Cambridge placement hasn't been confirmed by the student. */
+export const needsClassificationReview = (d: { notes: string }) => d.notes.startsWith("CLASSIFICATION UNCERTAIN");
+
 export function TextStatusTag({
   status,
   pages,

@@ -488,7 +488,7 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
         return;
       }
 
-      const p = postProcess(raw, retrieved.sources);
+      const p = postProcess(raw, retrieved.sources, retrieved.texts);
       const [asst] = db
         .insert(messages)
         .values({

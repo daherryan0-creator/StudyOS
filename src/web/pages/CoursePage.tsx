@@ -31,7 +31,7 @@ import {
   type TopicStatus,
 } from "@shared/domain";
 import { CourseDialog, ExamDialog, OutlineDialog } from "../components/dialogs";
-import { DocIcon, TextStatusTag, uncertainPages, UploadDialog } from "../components/materials";
+import { DocIcon, TextStatusTag, uncertainPages, needsClassificationReview, UploadDialog } from "../components/materials";
 import {
   ConfirmDialog,
   CurriculumBadge,
@@ -737,7 +737,8 @@ function CourseMaterials({ courseId }: { courseId: number }) {
                   {d.source && ` · ${d.source}`}
                 </div>
               </div>
-              <TextStatusTag status={d.textStatus} pages={d.pageCount} withText={d.pagesWithText} toCheck={uncertainPages(d)} />
+              {needsClassificationReview(d) && <span className="tag warn" title={d.notes}>Check classification</span>}
+                  <TextStatusTag status={d.textStatus} pages={d.pageCount} withText={d.pagesWithText} toCheck={uncertainPages(d)} />
             </Link>
           ))}
           {docs.length > 8 && (
