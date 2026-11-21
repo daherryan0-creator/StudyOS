@@ -201,7 +201,7 @@ function TutorWelcome() {
       <span className="eyebrow">AI tutor</span>
       <h1 className="topic-title">Ask, practise, fix mistakes.</h1>
       <p className="lede muted" style={{ maxWidth: "60ch", marginTop: 10 }}>
-        Pick a course on the left. The tutor knows whether it's SABIS or Cambridge, which papers you're still sitting,
+        Start a conversation for one of your courses. The tutor knows whether it's SABIS or Cambridge, which papers you're still sitting,
         and, if you allow it, uses your imported material with page references.
       </p>
       <div className="mode-cards">

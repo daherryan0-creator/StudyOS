@@ -1931,6 +1931,8 @@ a.list-item:hover .title {
 /* --------------------------------------------------------------- misc */
 
 .spinner {
+  display: inline-block;
+  flex: none;
   width: 18px;
   height: 18px;
   border-radius: 50%;
@@ -2138,14 +2140,21 @@ mark {
   grid-template-columns: 280px minmax(0, 1fr);
   gap: 24px;
   max-width: 1280px;
-  margin: -12px auto 0;
-  height: calc(100dvh - 64px);
+  margin: 0 auto;
+  /* fill the window exactly: .main has 36px top + 16px bottom padding here */
+  height: calc(100dvh - 52px);
+}
+.main:has(.tutor-shell) {
+  padding-bottom: 16px;
 }
 @media (max-width: 900px) {
   .tutor-shell {
     grid-template-columns: minmax(0, 1fr);
     height: auto;
     margin: 0;
+  }
+  .main:has(.tutor-shell) {
+    padding-bottom: 96px;
   }
   .tutor-list {
     order: 2;

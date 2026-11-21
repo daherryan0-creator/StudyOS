@@ -98,7 +98,7 @@ export function CurriculumBadge({ curriculum }: { curriculum: Curriculum }) {
 }
 
 export function Spinner() {
-  return <div className="spinner" role="status" aria-label="Loading" />;
+  return <span className="spinner" role="status" aria-label="Loading" />;
 }
 
 export function Loading() {
