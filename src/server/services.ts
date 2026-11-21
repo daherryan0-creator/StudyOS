@@ -14,6 +14,8 @@ import type {
   Exam,
   ExamWithCourse,
   Overview,
+  Paper,
+  PaperRef,
   TopicDetail,
   TopicLite,
 } from "../shared/api";
@@ -22,6 +24,7 @@ import {
   countStatuses,
   daysBetween,
   emptyCounts,
+  isPaperActive,
   masteryOf,
   totalTopics,
   TOPIC_STATUSES,
@@ -36,10 +39,19 @@ import {
   courses,
   examTopics,
   exams,
+  papers,
   resources,
   studySessions,
   topics,
 } from "./db/schema";
+
+/** SQL: 1 when a chapter's paper is active (or it has no paper). Needs papers LEFT JOINed. */
+const paperActiveSql = sql<number>`(${papers.status} is null or ${papers.status} in ('not_started','in_progress'))`;
+
+type PaperRow = typeof papers.$inferSelect;
+export function paperRef(p: PaperRow): PaperRef {
+  return { id: p.id, code: p.code, short: p.short, name: p.name, status: p.status };
+}
 
 type CourseRow = typeof courses.$inferSelect;
 type ExamRow = typeof exams.$inferSelect;
@@ -73,9 +85,16 @@ export function logActivity(
 export function buildExams(db: DB, rows: ExamRow[], today: string): Exam[] {
   if (rows.length === 0) return [];
   const links = db
-    .select({ examId: examTopics.examId, topicId: examTopics.topicId, status: topics.status })
+    .select({
+      examId: examTopics.examId,
+      topicId: examTopics.topicId,
+      status: topics.status,
+      active: paperActiveSql,
+    })
     .from(examTopics)
     .innerJoin(topics, eq(topics.id, examTopics.topicId))
+    .innerJoin(chapters, eq(chapters.id, topics.chapterId))
+    .leftJoin(papers, eq(papers.id, chapters.paperId))
     .where(
       inArray(
         examTopics.examId,
@@ -87,20 +106,30 @@ export function buildExams(db: DB, rows: ExamRow[], today: string): Exam[] {
   for (const l of links) {
     const e = byExam.get(l.examId) ?? { ids: [], statuses: [] };
     e.ids.push(l.topicId);
-    e.statuses.push(l.status);
+    // Topics in completed / not-sitting papers don't count as exam coverage.
+    if (l.active) e.statuses.push(l.status);
     byExam.set(l.examId, e);
   }
+  const paperIds = [...new Set(rows.map((r) => r.paperId).filter((x): x is number => x != null))];
+  const paperById = new Map(
+    (paperIds.length ? db.select().from(papers).where(inArray(papers.id, paperIds)).all() : []).map((p) => [p.id, p]),
+  );
   return rows.map((r) => {
     const l = byExam.get(r.id) ?? { ids: [], statuses: [] };
+    const p = r.paperId != null ? paperById.get(r.paperId) : undefined;
+    const daysLeft = daysBetween(today, r.date);
     return {
       id: r.id,
       courseId: r.courseId,
+      paperId: r.paperId,
+      component: p ? paperRef(p) : null,
+      active: daysLeft >= 0 && isPaperActive(p?.status),
       title: r.title,
       kind: r.kind,
       date: r.date,
       paper: r.paper,
       notes: r.notes,
-      daysLeft: daysBetween(today, r.date),
+      daysLeft,
       topicIds: l.ids,
       coverage: coverageOf(l.statuses),
     };
@@ -148,11 +177,23 @@ export function listCourseSummaries(
   const ids = rows.map((r) => r.id);
 
   const statusRows = db
-    .select({ courseId: chapters.courseId, status: topics.status, n: sql<number>`count(*)` })
+    .select({
+      courseId: chapters.courseId,
+      status: topics.status,
+      active: paperActiveSql,
+      n: sql<number>`count(*)`,
+    })
     .from(topics)
     .innerJoin(chapters, eq(chapters.id, topics.chapterId))
+    .leftJoin(papers, eq(papers.id, chapters.paperId))
     .where(inArray(chapters.courseId, ids))
-    .groupBy(chapters.courseId, topics.status)
+    .groupBy(chapters.courseId, topics.status, paperActiveSql)
+    .all();
+  const paperRows = db
+    .select()
+    .from(papers)
+    .where(inArray(papers.courseId, ids))
+    .orderBy(asc(papers.position), asc(papers.id))
     .all();
   const chapterRows = db
     .select({ courseId: chapters.courseId, n: sql<number>`count(*)` })
@@ -180,9 +221,16 @@ export function listCourseSummaries(
 
   return rows.map((c) => {
     const counts = emptyCounts();
-    for (const s of statusRows) if (s.courseId === c.id) counts[s.status] = s.n;
+    const allCounts = emptyCounts();
+    for (const s of statusRows) {
+      if (s.courseId !== c.id) continue;
+      allCounts[s.status] += s.n;
+      if (s.active) counts[s.status] += s.n;
+    }
     return {
       ...courseRef(c),
+      allCounts,
+      papers: paperRows.filter((p) => p.courseId === c.id).map(paperRef),
       level: c.level,
       description: c.description,
       archived: c.archived,
@@ -191,7 +239,7 @@ export function listCourseSummaries(
       counts,
       mastery: masteryOf(counts),
       minutesThisWeek: minuteRows.find((r) => r.courseId === c.id)?.m ?? 0,
-      nextExam: upcoming.find((e) => e.courseId === c.id) ?? null,
+      nextExam: upcoming.find((e) => e.courseId === c.id && e.active) ?? null,
     };
   });
 }
@@ -199,6 +247,13 @@ export function listCourseSummaries(
 export function getCourseDetail(db: DB, id: number, today: string): CourseDetail | null {
   const summary = listCourseSummaries(db, today, { includeArchived: true }).find((c) => c.id === id);
   if (!summary) return null;
+  const paperRows = db
+    .select()
+    .from(papers)
+    .where(eq(papers.courseId, id))
+    .orderBy(asc(papers.position), asc(papers.id))
+    .all();
+  const paperStatus = new Map(paperRows.map((p) => [p.id, p.status]));
   const chapterRows = db
     .select()
     .from(chapters)
@@ -230,6 +285,8 @@ export function getCourseDetail(db: DB, id: number, today: string): CourseDetail
     return {
       id: ch.id,
       courseId: ch.courseId,
+      paperId: ch.paperId,
+      active: isPaperActive(ch.paperId != null ? paperStatus.get(ch.paperId) : null),
       title: ch.title,
       description: ch.description,
       position: ch.position,
@@ -244,7 +301,21 @@ export function getCourseDetail(db: DB, id: number, today: string): CourseDetail
     .where(eq(exams.courseId, id))
     .orderBy(asc(exams.date))
     .all();
-  return { ...summary, chapters: chaptersOut, exams: buildExams(db, examRows, today) };
+  const papersOut: Paper[] = paperRows.map((p) => {
+    const counts = emptyCounts();
+    for (const ch of chaptersOut) if (ch.paperId === p.id) for (const t of ch.topics) counts[t.status]++;
+    return {
+      ...paperRef(p),
+      courseId: p.courseId,
+      level: p.level,
+      notes: p.notes,
+      position: p.position,
+      statusChangedAt: p.statusChangedAt,
+      counts,
+      mastery: masteryOf(counts),
+    };
+  });
+  return { ...summary, papers: papersOut, chapters: chaptersOut, exams: buildExams(db, examRows, today) };
 }
 
 export function getTopicDetail(db: DB, id: number, today: string): TopicDetail | null {
@@ -257,6 +328,7 @@ export function getTopicDetail(db: DB, id: number, today: string): TopicDetail |
     .get();
   if (!row) return null;
   const { topic, chapter, course } = row;
+  const paper = chapter.paperId != null ? db.select().from(papers).where(eq(papers.id, chapter.paperId)).get() : undefined;
 
   // Flattened order of every topic in the course, for prev/next navigation.
   const ordered = db
@@ -295,6 +367,8 @@ export function getTopicDetail(db: DB, id: number, today: string): TopicDetail |
     statusChangedAt: topic.statusChangedAt,
     chapter: { id: chapter.id, title: chapter.title },
     course: courseRef(course),
+    paper: paper ? paperRef(paper) : null,
+    active: isPaperActive(paper?.status),
     resources: res,
     sessions,
     exams: examRows.map((e) => ({ ...e, daysLeft: daysBetween(today, e.date) })),
@@ -357,7 +431,8 @@ function topicWithContext(db: DB) {
     .select({ topic: topics, chapterTitle: chapters.title, course: courses })
     .from(topics)
     .innerJoin(chapters, eq(chapters.id, topics.chapterId))
-    .innerJoin(courses, eq(courses.id, chapters.courseId));
+    .innerJoin(courses, eq(courses.id, chapters.courseId))
+    .leftJoin(papers, eq(papers.id, chapters.paperId));
 }
 
 export function attentionItems(db: DB, today: string, limit = 6): AttentionItem[] {
@@ -369,7 +444,8 @@ export function attentionItems(db: DB, today: string, limit = 6): AttentionItem[
     .select({ topicId: examTopics.topicId, title: exams.title, date: exams.date })
     .from(examTopics)
     .innerJoin(exams, eq(exams.id, examTopics.examId))
-    .where(and(gte(exams.date, today), lte(exams.date, addDays(today, 21))))
+    .leftJoin(papers, eq(papers.id, exams.paperId))
+    .where(and(gte(exams.date, today), lte(exams.date, addDays(today, 21)), paperActiveSql))
     .orderBy(asc(exams.date))
     .all();
   if (soon.length) {
@@ -382,6 +458,7 @@ export function attentionItems(db: DB, today: string, limit = 6): AttentionItem[
           ),
           inArray(topics.status, ["not_started", "learning"]),
           eq(courses.archived, false),
+          paperActiveSql,
         ),
       )
       .all();
@@ -408,6 +485,7 @@ export function attentionItems(db: DB, today: string, limit = 6): AttentionItem[
       and(
         inArray(topics.status, ["learning", "reviewing"]),
         eq(courses.archived, false),
+        paperActiveSql,
         sql`substr(${lastTouched}, 1, 10) <= ${cutoff}`,
       ),
     )
@@ -473,7 +551,7 @@ export function getOverview(db: DB, today: string): Overview {
     courses: byCurr,
     totals,
     upcomingExams: listExams(db, today)
-      .filter((e) => e.daysLeft >= 0 && activeIds.has(e.courseId))
+      .filter((e) => e.active && activeIds.has(e.courseId))
       .slice(0, 6),
     days,
     streak: computeStreak(db, today),

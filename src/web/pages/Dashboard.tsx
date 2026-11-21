@@ -2,7 +2,15 @@ import { ArrowRight, Plus } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { ActivityItem, CourseSummary, Overview } from "@shared/api";
-import { CURRICULA, CURRICULUM_LABEL, TOPIC_STATUS_LABEL, type Curriculum, type TopicStatus } from "@shared/domain";
+import {
+  CURRICULA,
+  CURRICULUM_LABEL,
+  PAPER_STATUS_LABEL,
+  TOPIC_STATUS_LABEL,
+  type Curriculum,
+  type PaperStatus,
+  type TopicStatus,
+} from "@shared/domain";
 import { CourseDialog, ExamDialog } from "../components/dialogs";
 import { CurriculumBadge, ErrorState, Loading, MasteryStrip, StatusGlyph } from "../components/ui";
 import { useOverview } from "../lib/api";
@@ -275,6 +283,20 @@ function Ledger({
             <div className="name">
               <h3>{c.name}</h3>
               {c.code && <span className="code">{c.code}</span>}
+              {c.papers.length > 0 && (
+                <span className="paper-chips" aria-label="Papers">
+                  {c.papers.map((p) => (
+                    <span
+                      key={p.id}
+                      className={`paper-chip ${p.status}`}
+                      title={`${p.code} ${p.name}: ${PAPER_STATUS_LABEL[p.status]}`}
+                    >
+                      {p.status === "completed" ? "✓ " : ""}
+                      {p.short}
+                    </span>
+                  ))}
+                </span>
+              )}
             </div>
             <div className="meta">
               {c.chapterCount === 0 ? (
@@ -366,6 +388,13 @@ function ActivityRow({ a }: { a: ActivityItem }) {
       break;
     case "course_created":
       text = <>Course created</>;
+      break;
+    case "paper_status":
+      text = (
+        <>
+          {String(a.data.paper)} → {PAPER_STATUS_LABEL[a.data.to as PaperStatus] ?? String(a.data.to)}
+        </>
+      );
       break;
   }
   const href = a.topic ? `/topics/${a.topic.id}` : a.course ? `/courses/${a.course.id}` : "/";

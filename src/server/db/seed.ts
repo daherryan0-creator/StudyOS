@@ -7,10 +7,10 @@
  * SABIS courses start empty on purpose: paste the table of contents from your
  * own SABIS book with "Import outline" on the course page.
  */
-import { count } from "drizzle-orm";
-import { parseOutline, type CourseColor, type Curriculum } from "../../shared/domain";
+import { count, eq } from "drizzle-orm";
+import { parseOutline, type CourseColor, type Curriculum, type PaperLevel } from "../../shared/domain";
 import type { DB } from "./client";
-import { activity, chapters, courses, topics } from "./schema";
+import { activity, chapters, courses, papers, topics } from "./schema";
 
 interface SeedCourse {
   curriculum: Curriculum;
@@ -420,6 +420,113 @@ export function insertOutline(db: DB, courseId: number, text: string, startPosit
     });
   });
   return { chapters: chapterCount, topics: topicCount };
+}
+
+// ---------------------------------------------------------------------------
+// Cambridge exam components (papers)
+// ---------------------------------------------------------------------------
+
+interface PaperDef {
+  code: string;
+  short: string;
+  name: string;
+  level: PaperLevel;
+  /** Chapters whose title starts with this prefix are assessed by this paper. */
+  chapterPrefix?: string;
+  notes?: string;
+  /** Skills chapter to add when the paper has no content chapters. */
+  skillsChapter?: string;
+}
+
+const PE_NOTE = "Practical skills paper: no new syllabus content.";
+
+export const CAMBRIDGE_PAPERS: Record<string, PaperDef[]> = {
+  "9709": [
+    { code: "Paper 1", short: "P1", name: "Pure Mathematics 1", level: "AS", chapterPrefix: "P1 ·" },
+    { code: "Paper 3", short: "P3", name: "Pure Mathematics 3", level: "A2", chapterPrefix: "P3 ·",
+      notes: "P1 content is assumed knowledge." },
+    { code: "Paper 4", short: "M1", name: "Mechanics", level: "AS", chapterPrefix: "M1 ·" },
+    { code: "Paper 5", short: "S1", name: "Probability & Statistics 1", level: "AS", chapterPrefix: "S1 ·" },
+    { code: "Paper 6", short: "S2", name: "Probability & Statistics 2", level: "A2", chapterPrefix: "S2 ·",
+      notes: "S1 content is assumed knowledge." },
+  ],
+  "9702": [
+    { code: "Paper 1", short: "P1", name: "Multiple Choice", level: "AS", notes: "Assesses AS content." },
+    { code: "Paper 2", short: "P2", name: "AS Level Structured Questions", level: "AS", chapterPrefix: "AS ·" },
+    { code: "Paper 3", short: "P3", name: "Advanced Practical Skills", level: "AS", notes: PE_NOTE },
+    { code: "Paper 4", short: "P4", name: "A Level Structured Questions", level: "A2", chapterPrefix: "A2 ·",
+      notes: "AS content can be needed as assumed knowledge." },
+    { code: "Paper 5", short: "P5", name: "Planning, Analysis and Evaluation", level: "A2", notes: PE_NOTE,
+      skillsChapter: `Paper 5 · Planning, analysis and evaluation
+  - Defining the problem and the variables
+  - Methods, measurements and safety
+  - Analysing data: linearising and gradients
+  - Uncertainties and error bars
+  - Evaluating conclusions` },
+  ],
+  "9701": [
+    { code: "Paper 1", short: "P1", name: "Multiple Choice", level: "AS", notes: "Assesses AS content." },
+    { code: "Paper 2", short: "P2", name: "AS Level Structured Questions", level: "AS", chapterPrefix: "AS ·" },
+    { code: "Paper 3", short: "P3", name: "Advanced Practical Skills", level: "AS", notes: PE_NOTE },
+    { code: "Paper 4", short: "P4", name: "A Level Structured Questions", level: "A2", chapterPrefix: "A2 ·",
+      notes: "AS content can be needed as assumed knowledge." },
+    { code: "Paper 5", short: "P5", name: "Planning, Analysis and Evaluation", level: "A2", notes: PE_NOTE,
+      skillsChapter: `Paper 5 · Planning, analysis and evaluation
+  - Planning an investigation and identifying variables
+  - Hazards, risk assessment and apparatus
+  - Processing data and calculations
+  - Graphs, anomalies and uncertainty
+  - Evaluating procedures and conclusions` },
+  ],
+};
+
+/**
+ * Idempotent: for each Cambridge course with a known code and no papers yet,
+ * create its papers and link chapters by title prefix. Never deletes or
+ * renames anything. Returns how many courses were updated.
+ */
+export function ensureCambridgePapers(db: DB): number {
+  const cams = db.select().from(courses).where(eq(courses.curriculum, "cambridge")).all();
+  let updated = 0;
+  for (const c of cams) {
+    const defs = CAMBRIDGE_PAPERS[c.code];
+    if (!defs) continue;
+    const existing = db.select({ id: papers.id }).from(papers).where(eq(papers.courseId, c.id)).all();
+    if (existing.length) continue;
+    db.transaction((tx) => {
+      const courseChapters = tx.select().from(chapters).where(eq(chapters.courseId, c.id)).all();
+      let maxPos = Math.max(-1, ...courseChapters.map((ch) => ch.position));
+      defs.forEach((d, i) => {
+        const [p] = tx
+          .insert(papers)
+          .values({ courseId: c.id, code: d.code, short: d.short, name: d.name, level: d.level, notes: d.notes ?? "", position: i })
+          .returning({ id: papers.id })
+          .all();
+        if (d.chapterPrefix) {
+          for (const ch of courseChapters) {
+            if (ch.title.startsWith(d.chapterPrefix)) {
+              tx.update(chapters).set({ paperId: p!.id }).where(eq(chapters.id, ch.id)).run();
+            }
+          }
+        }
+        if (d.skillsChapter) {
+          const parsed = parseOutline(d.skillsChapter)[0]!;
+          if (!courseChapters.some((ch) => ch.title === parsed.title)) {
+            const [row] = tx
+              .insert(chapters)
+              .values({ courseId: c.id, paperId: p!.id, title: parsed.title, position: ++maxPos })
+              .returning({ id: chapters.id })
+              .all();
+            tx.insert(topics)
+              .values(parsed.topics.map((t, j) => ({ chapterId: row!.id, title: t, position: j })))
+              .run();
+          }
+        }
+      });
+    });
+    updated++;
+  }
+  return updated;
 }
 
 export function seedIfEmpty(db: DB): boolean {

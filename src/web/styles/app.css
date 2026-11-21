@@ -1465,6 +1465,101 @@ a.list-item:hover .title {
   padding: 4px 8px;
 }
 
+/* --------------------------------------------------------------- papers */
+
+.paper-group {
+  margin-bottom: 26px;
+}
+.paper-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 6px 2px 8px;
+  border-bottom: 1px solid var(--line-strong);
+  margin-bottom: 8px;
+}
+.paper-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.paper-title h2 {
+  font-family: var(--font-display);
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+.paper-code {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cc);
+}
+.paper-controls {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.paper-status {
+  width: auto;
+  min-height: 30px;
+  height: 30px;
+  padding: 3px 28px 3px 10px;
+  font-size: 13px;
+}
+[data-paper-status="completed"] .paper-status { color: var(--st-confident); }
+[data-paper-status="in_progress"] .paper-status { color: var(--st-learning); }
+.paper-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0 2px 10px;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+.paper-group.inactive .paper-title h2 {
+  color: var(--text-2);
+}
+.chapter.reference {
+  background: transparent;
+  border-style: dashed;
+}
+.chapter.reference .chapter-title h3 {
+  color: var(--text-2);
+  font-weight: 500;
+}
+.paper-chips {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.paper-chip {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+}
+.paper-chip.completed {
+  color: var(--st-confident);
+  border-color: color-mix(in oklab, var(--st-confident) 35%, transparent);
+  text-decoration: none;
+}
+.paper-chip.not_sitting {
+  color: var(--text-3);
+  text-decoration: line-through;
+  border-style: dashed;
+}
+.paper-chip.in_progress {
+  color: var(--st-learning);
+  border-color: color-mix(in oklab, var(--st-learning) 35%, transparent);
+}
+
 /* ---------------------------------------------------------------- topic */
 
 .topic-layout {

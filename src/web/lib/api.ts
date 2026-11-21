@@ -30,6 +30,7 @@ import type {
   examUpdateSchema,
   resourceCreateSchema,
   sessionCreateSchema,
+  PaperStatus,
   TopicStatus,
 } from "@shared/domain";
 
@@ -135,6 +136,11 @@ export const useDeleteCourse = () => useApiMutation((id: number) => api.del(`/co
 export const useImportOutline = () =>
   useApiMutation(({ courseId, text }: { courseId: number; text: string }) =>
     api.post<{ chapters: number; topics: number }>(`/courses/${courseId}/outline`, { text }),
+  );
+
+export const useUpdatePaper = () =>
+  useApiMutation(({ id, ...v }: { id: number; status?: PaperStatus; notes?: string }) =>
+    api.patch<CourseDetail>(`/papers/${id}`, v),
   );
 
 export const useCreateChapter = () =>

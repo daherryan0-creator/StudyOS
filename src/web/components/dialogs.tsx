@@ -354,6 +354,7 @@ export function ExamDialog({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [f, setF] = useState({
     courseId: 0,
+    paperId: null as number | null,
     title: "",
     kind: "test" as ExamKind,
     date: todayISO(),
@@ -367,6 +368,7 @@ export function ExamDialog({
       exam
         ? {
             courseId: exam.courseId,
+            paperId: exam.paperId,
             title: exam.title,
             kind: exam.kind,
             date: exam.date,
@@ -376,6 +378,7 @@ export function ExamDialog({
           }
         : {
             courseId: defaultCourseId ?? courses?.[0]?.id ?? 0,
+            paperId: null,
             title: "",
             kind: "test",
             date: todayISO(),
@@ -459,7 +462,7 @@ export function ExamDialog({
             <select
               className="select"
               value={f.courseId}
-              onChange={(e) => setF({ ...f, courseId: Number(e.target.value), topicIds: [] })}
+              onChange={(e) => setF({ ...f, courseId: Number(e.target.value), paperId: null, topicIds: [] })}
             >
               {CURRICULA.map((cur) => (
                 <optgroup key={cur} label={CURRICULUM_LABEL[cur]}>
@@ -495,6 +498,32 @@ export function ExamDialog({
               ))}
             </select>
           </label>
+          {course && course.papers.length > 0 && (
+            <label className="field">
+              <span>Cambridge paper</span>
+              <select
+                className="select"
+                value={f.paperId ?? ""}
+                onChange={(e) => {
+                  const paperId = e.target.value ? Number(e.target.value) : null;
+                  // Pre-select that paper's active topics when nothing is chosen yet.
+                  const ids =
+                    paperId && f.topicIds.length === 0
+                      ? course.chapters.filter((c) => c.paperId === paperId).flatMap((c) => c.topics.map((t) => t.id))
+                      : f.topicIds;
+                  setF({ ...f, paperId, topicIds: ids });
+                }}
+              >
+                <option value="">Not a specific paper</option>
+                {course.papers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code} · {p.name}
+                    {p.status === "completed" ? " (completed)" : p.status === "not_sitting" ? " (not sitting)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="field">
             <span>Paper / component</span>
             <input

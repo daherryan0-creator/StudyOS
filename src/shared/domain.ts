@@ -31,7 +31,26 @@ export const TOPIC_STATUS_WEIGHT: Record<TopicStatus, number> = {
   confident: 1,
 };
 
-export const EXAM_KINDS = ["quiz", "test", "midterm", "final", "mock", "official"] as const;
+/**
+ * Status of an exam component (paper). Completed and not-sitting papers keep
+ * their topics/notes for reference but drop out of active progress, exam
+ * coverage, deadlines and "needs attention".
+ */
+export const PAPER_STATUSES = ["not_started", "in_progress", "completed", "not_sitting"] as const;
+export type PaperStatus = (typeof PAPER_STATUSES)[number];
+export const PAPER_STATUS_LABEL: Record<PaperStatus, string> = {
+  not_started: "Not started",
+  in_progress: "In progress",
+  completed: "Completed",
+  not_sitting: "Not sitting",
+};
+export const isPaperActive = (s: PaperStatus | null | undefined) =>
+  s == null || s === "not_started" || s === "in_progress";
+
+export const PAPER_LEVELS = ["AS", "A2", ""] as const;
+export type PaperLevel = (typeof PAPER_LEVELS)[number];
+
+export const EXAM_KINDS =["quiz", "test", "midterm", "final", "mock", "official"] as const;
 export type ExamKind = (typeof EXAM_KINDS)[number];
 export const EXAM_KIND_LABEL: Record<ExamKind, string> = {
   quiz: "Quiz",
@@ -60,6 +79,7 @@ export const COURSE_COLORS = [
 export type CourseColor = (typeof COURSE_COLORS)[number];
 
 export const ACTIVITY_KINDS = [
+  "paper_status",
   "course_created",
   "topic_status",
   "session_logged",
@@ -228,8 +248,15 @@ export const resourceUpdateSchema = z.object({
   note: z.string().max(2000).optional(),
 });
 
+export const paperUpdateSchema = z.object({
+  status: z.enum(PAPER_STATUSES).optional(),
+  notes: z.string().max(2000).optional(),
+  name: z.string().trim().min(1).max(120).optional(),
+});
+
 export const examCreateSchema = z.object({
   courseId: z.number().int().positive(),
+  paperId: z.number().int().positive().nullable().optional(),
   title,
   kind: z.enum(EXAM_KINDS).default("test"),
   date: isoDate,
@@ -239,6 +266,7 @@ export const examCreateSchema = z.object({
 });
 export const examUpdateSchema = z.object({
   courseId: z.number().int().positive().optional(),
+  paperId: z.number().int().positive().nullable().optional(),
   title: title.optional(),
   kind: z.enum(EXAM_KINDS).optional(),
   date: isoDate.optional(),

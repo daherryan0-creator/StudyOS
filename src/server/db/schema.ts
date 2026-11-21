@@ -9,6 +9,8 @@ import type {
   CourseColor,
   Curriculum,
   ExamKind,
+  PaperLevel,
+  PaperStatus,
   ResourceKind,
   TopicStatus,
 } from "../../shared/domain";
@@ -31,6 +33,32 @@ export const courses = sqliteTable("courses", {
   createdAt: createdAt(),
 });
 
+/**
+ * Exam components (e.g. Cambridge "Paper 4"). Only used where a course is
+ * examined in separate papers; SABIS courses have none.
+ */
+export const papers = sqliteTable(
+  "papers",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    courseId: integer("course_id")
+      .notNull()
+      .references(() => courses.id, { onDelete: "cascade" }),
+    /** Official component label, e.g. "Paper 4". */
+    code: text("code").notNull(),
+    /** Short label for chips, e.g. "P3", "M1", "P4". */
+    short: text("short").notNull(),
+    name: text("name").notNull(),
+    level: text("level").$type<PaperLevel>().notNull().default(""),
+    status: text("status").$type<PaperStatus>().notNull().default("not_started"),
+    notes: text("notes").notNull().default(""),
+    position: integer("position").notNull().default(0),
+    statusChangedAt: text("status_changed_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("papers_course_idx").on(t.courseId)],
+);
+
 export const chapters = sqliteTable(
   "chapters",
   {
@@ -38,6 +66,8 @@ export const chapters = sqliteTable(
     courseId: integer("course_id")
       .notNull()
       .references(() => courses.id, { onDelete: "cascade" }),
+    /** Paper that assesses this chapter (null = not paper-specific, e.g. SABIS). */
+    paperId: integer("paper_id").references(() => papers.id, { onDelete: "set null" }),
     title: text("title").notNull(),
     description: text("description").notNull().default(""),
     position: integer("position").notNull().default(0),
@@ -88,6 +118,7 @@ export const exams = sqliteTable(
     courseId: integer("course_id")
       .notNull()
       .references(() => courses.id, { onDelete: "cascade" }),
+    paperId: integer("paper_id").references(() => papers.id, { onDelete: "set null" }),
     title: text("title").notNull(),
     kind: text("kind").$type<ExamKind>().notNull().default("test"),
     /** Calendar date YYYY-MM-DD. */

@@ -4,6 +4,8 @@ import type {
   CourseColor,
   Curriculum,
   ExamKind,
+  PaperLevel,
+  PaperStatus,
   ResourceKind,
   StatusCounts,
   TopicStatus,
@@ -23,9 +25,33 @@ export interface Coverage {
   mastery: number;
 }
 
+export interface PaperRef {
+  id: number;
+  code: string;
+  short: string;
+  name: string;
+  status: PaperStatus;
+}
+
+export interface Paper extends PaperRef {
+  courseId: number;
+  level: PaperLevel;
+  notes: string;
+  position: number;
+  statusChangedAt: string | null;
+  /** All topics in chapters assessed by this paper. */
+  counts: StatusCounts;
+  mastery: number;
+}
+
 export interface Exam {
   id: number;
   courseId: number;
+  paperId: number | null;
+  /** Linked Cambridge component, if any (the free-text `paper` field is separate). */
+  component: PaperRef | null;
+  /** False when the date has passed or its paper is completed / not sitting. */
+  active: boolean;
   title: string;
   kind: ExamKind;
   date: string;
@@ -46,8 +72,12 @@ export interface CourseSummary extends CourseRef {
   archived: boolean;
   position: number;
   chapterCount: number;
+  /** Active topics only (excludes completed / not-sitting papers). */
   counts: StatusCounts;
   mastery: number;
+  /** Every topic, including completed papers (reference). */
+  allCounts: StatusCounts;
+  papers: PaperRef[];
   minutesThisWeek: number;
   nextExam: Exam | null;
 }
@@ -66,6 +96,9 @@ export interface TopicLite {
 export interface ChapterWithTopics {
   id: number;
   courseId: number;
+  paperId: number | null;
+  /** False when the chapter's paper is completed / not sitting. */
+  active: boolean;
   title: string;
   description: string;
   position: number;
@@ -74,7 +107,8 @@ export interface ChapterWithTopics {
   mastery: number;
 }
 
-export interface CourseDetail extends CourseSummary {
+export interface CourseDetail extends Omit<CourseSummary, "papers"> {
+  papers: Paper[];
   chapters: ChapterWithTopics[];
   exams: Exam[];
 }
@@ -104,6 +138,8 @@ export interface TopicDetail extends TopicLite {
   statusChangedAt: string | null;
   chapter: { id: number; title: string };
   course: CourseRef;
+  paper: PaperRef | null;
+  active: boolean;
   resources: Resource[];
   sessions: StudySession[];
   exams: { id: number; title: string; date: string; daysLeft: number }[];

@@ -189,6 +189,20 @@ function TopicView({ topic }: { topic: TopicDetail }) {
       <div className="page-head" style={{ marginBottom: 22 }}>
         <div style={{ minWidth: 0 }}>
           <h1 className="topic-title">{topic.title}</h1>
+          {topic.paper && (
+            <p className="btn-row" style={{ marginTop: 10, gap: 8 }}>
+              <span className={`paper-chip ${topic.paper.status}`}>
+                {topic.paper.code} · {topic.paper.short}
+              </span>
+              {!topic.active && (
+                <span className="tag">
+                  {topic.paper.status === "completed"
+                    ? "Paper completed · kept for reference, not counted as active revision"
+                    : "Not sitting this paper · reference only"}
+                </span>
+              )}
+            </p>
+          )}
           <p className="lede" style={{ fontSize: 14 }}>
             {topic.lastStudiedAt ? `Last studied ${relativeTime(topic.lastStudiedAt)}` : "Not studied yet"}
             {topic.exams.filter((e) => e.daysLeft >= 0).length > 0 &&

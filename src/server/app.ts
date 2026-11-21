@@ -15,6 +15,7 @@ import {
   examCreateSchema,
   examUpdateSchema,
   outlineImportSchema,
+  paperUpdateSchema,
   reorderSchema,
   resourceCreateSchema,
   resourceUpdateSchema,
@@ -30,6 +31,7 @@ import {
   courses,
   examTopics,
   exams,
+  papers,
   resources,
   studySessions,
   topics,
@@ -148,6 +150,24 @@ export function createApp({ db, now = () => new Date() }: AppOptions) {
     if (result.chapters === 0) throw new HTTPException(400, { message: "No chapters found in that text" });
     logActivity(db, "outline_imported", { courseId: id, data: result });
     return c.json({ ...result, course: getCourseDetail(db, id, today()) });
+  });
+
+  // ------------------------------------------------------------------ papers
+  app.patch("/papers/:id", async (c) => {
+    const id = idParam(c.req.param("id"));
+    const input = await body(c.req, paperUpdateSchema);
+    const current = db.select().from(papers).where(eq(papers.id, id)).get();
+    if (!current) notFound("Paper");
+    const patch: Partial<typeof papers.$inferInsert> = { ...input };
+    if (input.status && input.status !== current.status) {
+      patch.statusChangedAt = now().toISOString();
+      logActivity(db, "paper_status", {
+        courseId: current.courseId,
+        data: { paper: `${current.code} (${current.short})`, from: current.status, to: input.status },
+      });
+    }
+    if (Object.keys(patch).length) db.update(papers).set(patch).where(eq(papers.id, id)).run();
+    return c.json(getCourseDetail(db, current.courseId, today()));
   });
 
   // ---------------------------------------------------------------- chapters
@@ -317,10 +337,18 @@ export function createApp({ db, now = () => new Date() }: AppOptions) {
 
   app.get("/exams", (c) => c.json(listExams(db, today())));
 
+  function assertPaperInCourse(paperId: number | null | undefined, courseId: number) {
+    if (paperId == null) return;
+    const p = db.select({ courseId: papers.courseId }).from(papers).where(eq(papers.id, paperId)).get();
+    if (!p || p.courseId !== courseId)
+      throw new HTTPException(400, { message: "That paper doesn't belong to the exam's course" });
+  }
+
   app.post("/exams", async (c) => {
     const { topicIds, ...input } = await body(c.req, examCreateSchema);
     if (!db.select({ id: courses.id }).from(courses).where(eq(courses.id, input.courseId)).get())
       notFound("Course");
+    assertPaperInCourse(input.paperId, input.courseId);
     const [row] = db.insert(exams).values(input).returning().all();
     if (topicIds) setExamTopics(row!.id, row!.courseId, topicIds);
     logActivity(db, "exam_created", { courseId: row!.courseId, data: { title: row!.title, date: row!.date } });
@@ -337,8 +365,10 @@ export function createApp({ db, now = () => new Date() }: AppOptions) {
     const { topicIds, ...input } = await body(c.req, examUpdateSchema);
     const existing = db.select().from(exams).where(eq(exams.id, id)).get();
     if (!existing) notFound("Exam");
-    if (Object.keys(input).length) db.update(exams).set(input).where(eq(exams.id, id)).run();
     const courseId = input.courseId ?? existing.courseId;
+    if (input.courseId && input.courseId !== existing.courseId && input.paperId === undefined) input.paperId = null;
+    assertPaperInCourse(input.paperId, courseId);
+    if (Object.keys(input).length) db.update(exams).set(input).where(eq(exams.id, id)).run();
     if (topicIds) setExamTopics(id, courseId, topicIds);
     else if (courseId !== existing.courseId) setExamTopics(id, courseId, []);
     return c.json(examOut(id));
@@ -416,6 +446,7 @@ export function createApp({ db, now = () => new Date() }: AppOptions) {
       chapters: db.select().from(chapters).orderBy(asc(chapters.id)).all(),
       topics: db.select().from(topics).orderBy(asc(topics.id)).all(),
       resources: db.select().from(resources).orderBy(asc(resources.id)).all(),
+      papers: db.select().from(papers).orderBy(asc(papers.id)).all(),
       exams: db.select().from(exams).orderBy(asc(exams.id)).all(),
       examTopics: db.select().from(examTopics).all(),
       studySessions: db.select().from(studySessions).orderBy(asc(studySessions.id)).all(),

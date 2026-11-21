@@ -2,12 +2,18 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { CourseDetail, CourseSummary, ExamWithCourse, Overview, TopicDetail } from "../src/shared/api";
 import { createApp } from "../src/server/app";
 import { openDatabase } from "../src/server/db/client";
-import { seedIfEmpty } from "../src/server/db/seed";
+import { backupDatabase } from "../src/server/db/client";
+import { ensureCambridgePapers, seedIfEmpty } from "../src/server/db/seed";
+import Database from "better-sqlite3";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // Pin "today" to 2026-11-21 (local noon, so timezone can't shift the date).
 const NOW = new Date(2026, 10, 21, 12, 0, 0);
 
 let app: ReturnType<typeof createApp>;
+let db: ReturnType<typeof openDatabase>;
 
 async function call<T = unknown>(method: string, path: string, body?: unknown) {
   const res = await app.request(`/api${path}`, {
@@ -20,8 +26,9 @@ async function call<T = unknown>(method: string, path: string, body?: unknown) {
 }
 
 beforeEach(() => {
-  const db = openDatabase(":memory:");
+  db = openDatabase(":memory:");
   seedIfEmpty(db);
+  ensureCambridgePapers(db);
   app = createApp({ db, now: () => NOW });
 });
 
@@ -193,5 +200,93 @@ describe("export", () => {
     expect(res.status).toBe(200);
     expect(res.data.courses).toHaveLength(8);
     expect((res.data.topics as unknown[]).length).toBeGreaterThan(100);
+  });
+});
+
+describe("papers", () => {
+  const course = async (id: number) => (await call<CourseDetail>("GET", `/courses/${id}`)).data;
+
+  it("creates Cambridge papers, links chapters, adds Paper 5 skills chapters, idempotently", async () => {
+    const maths = await course(6);
+    expect(maths.papers.map((p) => `${p.code}:${p.short}`)).toEqual([
+      "Paper 1:P1", "Paper 3:P3", "Paper 4:M1", "Paper 5:S1", "Paper 6:S2",
+    ]);
+    const p1 = maths.papers[0]!;
+    const p1Chapters = maths.chapters.filter((c) => c.paperId === p1.id);
+    expect(p1Chapters.length).toBe(8);
+    expect(p1Chapters.every((c) => c.title.startsWith("P1 ·"))).toBe(true);
+    expect(maths.chapters.every((c) => c.paperId !== null)).toBe(true);
+
+    const phys = await course(7);
+    expect(phys.papers.map((p) => p.code)).toEqual(["Paper 1", "Paper 2", "Paper 3", "Paper 4", "Paper 5"]);
+    const p5 = phys.papers[4]!;
+    expect(phys.chapters.find((c) => c.paperId === p5.id)?.topics.length).toBe(5);
+
+    // SABIS untouched
+    expect((await course(1)).papers).toEqual([]);
+    // Running again changes nothing
+    expect(ensureCambridgePapers(db)).toBe(0);
+    expect((await course(7)).chapters.length).toBe(phys.chapters.length);
+  });
+
+  it("completed papers keep topics but leave active progress, coverage, deadlines and attention", async () => {
+    let maths = await course(6);
+    const p1 = maths.papers.find((p) => p.short === "P1")!;
+    const p1Topic = maths.chapters.find((c) => c.paperId === p1.id)!.topics[0]!;
+    const p3 = maths.papers.find((p) => p.short === "P3")!;
+    const p3Topic = maths.chapters.find((c) => c.paperId === p3.id)!.topics[0]!;
+    const totalBefore = maths.counts.not_started;
+
+    const exam = await call<ExamWithCourse>("POST", "/exams", {
+      courseId: 6, paperId: p1.id, title: "P1 resit", date: "2026-11-30", topicIds: [p1Topic.id, p3Topic.id],
+    });
+    expect(exam.data.active).toBe(true);
+    expect(exam.data.coverage.total).toBe(2);
+
+    const res = await call<CourseDetail>("PATCH", `/papers/${p1.id}`, { status: "completed" });
+    expect(res.status).toBe(200);
+    maths = res.data;
+    expect(maths.papers.find((p) => p.id === p1.id)?.status).toBe("completed");
+    const p1Count = maths.chapters.filter((c) => c.paperId === p1.id).reduce((s, c) => s + c.topics.length, 0);
+    expect(maths.counts.not_started).toBe(totalBefore - p1Count); // active only
+    expect(maths.allCounts.not_started).toBe(totalBefore); // reference keeps everything
+    expect(maths.chapters.find((c) => c.paperId === p1.id)?.active).toBe(false);
+
+    const t = (await call<TopicDetail>("GET", `/topics/${p1Topic.id}`)).data;
+    expect(t.active).toBe(false);
+    expect(t.paper?.short).toBe("P1");
+
+    const ov = (await call<Overview>("GET", "/overview")).data;
+    expect(ov.upcomingExams.find((e) => e.id === exam.data.id)).toBeUndefined();
+    expect(ov.attention.some((a) => a.topic.id === p1Topic.id)).toBe(false);
+    const examNow = (await call<ExamWithCourse[]>("GET", "/exams")).data.find((e) => e.id === exam.data.id)!;
+    expect(examNow.active).toBe(false);
+    expect(examNow.coverage.total).toBe(1); // only the active P3 topic counts
+    expect(ov.recent.some((a) => a.kind === "paper_status")).toBe(true);
+  });
+
+  it("rejects a paper from another course and invalid statuses", async () => {
+    const phys = await course(7);
+    const bad = await call("POST", "/exams", { courseId: 6, paperId: phys.papers[0]!.id, title: "x", date: "2026-12-01" });
+    expect(bad.status).toBe(400);
+    expect((await call("PATCH", `/papers/${phys.papers[0]!.id}`, { status: "done" })).status).toBe(400);
+  });
+
+  it("deleting a course with papers works (cascade)", async () => {
+    expect((await call("DELETE", "/courses/8")).status).toBe(204);
+  });
+});
+
+describe("backups", () => {
+  it("writes a consistent, openable snapshot", () => {
+    const dir = mkdtempSync(join(tmpdir(), "studyos-bk-"));
+    try {
+      const file = backupDatabase(db.$client, dir, "test");
+      const copy = new Database(file, { readonly: true });
+      expect((copy.prepare("select count(*) as n from courses").get() as { n: number }).n).toBe(8);
+      copy.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

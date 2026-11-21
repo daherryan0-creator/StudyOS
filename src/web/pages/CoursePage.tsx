@@ -17,9 +17,13 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
-import type { ChapterWithTopics, CourseDetail, TopicLite } from "@shared/api";
+import type { ChapterWithTopics, CourseDetail, Paper, TopicLite } from "@shared/api";
 import {
   CURRICULUM_LABEL,
+  PAPER_STATUSES,
+  PAPER_STATUS_LABEL,
+  isPaperActive,
+  type PaperStatus,
   TOPIC_STATUSES,
   TOPIC_STATUS_LABEL,
   nextStatus,
@@ -47,6 +51,7 @@ import {
   useReorderChapters,
   useReorderTopics,
   useUpdateChapter,
+  useUpdatePaper,
   useUpdateTopic,
 } from "../lib/api";
 import { daysLeftLabel, formatDate, minutesLabel, pct, relativeTime } from "../lib/format";
@@ -109,7 +114,7 @@ export function CoursePage() {
   if (isLoading) return <Loading />;
   if (error || !course) return <ErrorState error={error ?? new Error("Course not found")} retry={refetch} />;
 
-  const total = course.chapters.reduce((s, c) => s + c.topics.length, 0);
+  const total = TOPIC_STATUSES.reduce((s, k) => s + course.counts[k], 0);
   const filtering = query.trim() !== "" || filter !== "all";
   const allOpen = course.chapters.length > 0 && course.chapters.every((c) => open.has(c.id));
   const examToEdit = examOpen?.examId ? course.exams.find((e) => e.id === examOpen.examId) : undefined;
@@ -158,7 +163,7 @@ export function CoursePage() {
               {course.counts.confident}
               <small> / {total}</small>
             </div>
-            <span className="eyebrow">Topics confident</span>
+            <span className="eyebrow">{course.papers.length ? "Active topics confident" : "Topics confident"}</span>
           </div>
           <div>
             <div className="num">{minutesLabel(course.minutesThisWeek)}</div>
@@ -226,20 +231,24 @@ export function CoursePage() {
       )}
 
       <div>
-        {visible.map(({ ch, topics }) => (
-          <Chapter
-            key={ch.id}
-            course={course}
-            chapter={ch}
-            topics={topics}
-            open={filtering || open.has(ch.id)}
-            onToggle={() => {
-              const next = new Set(open);
-              next.has(ch.id) ? next.delete(ch.id) : next.add(ch.id);
-              setOpen(next);
-            }}
-            canAddTopic={!filtering}
-          />
+        {groupByPaper(course, visible).map((g) => (
+          <PaperGroup key={g.paper?.id ?? "none"} course={course} paper={g.paper} filtering={filtering}>
+            {g.items.map(({ ch, topics }) => (
+              <Chapter
+                key={ch.id}
+                course={course}
+                chapter={ch}
+                topics={topics}
+                open={filtering || open.has(ch.id)}
+                onToggle={() => {
+                  const next = new Set(open);
+                  next.has(ch.id) ? next.delete(ch.id) : next.add(ch.id);
+                  setOpen(next);
+                }}
+                canAddTopic={!filtering}
+              />
+            ))}
+          </PaperGroup>
         ))}
         {filtering && visible.length === 0 && <p className="faint" style={{ padding: "12px 4px" }}>No topics match.</p>}
       </div>
@@ -338,6 +347,106 @@ export function CoursePage() {
   );
 }
 
+type Visible = { ch: ChapterWithTopics; topics: TopicLite[] };
+
+/** Group visible chapters under their paper (course paper order); chapters with no paper go last. */
+function groupByPaper(course: CourseDetail, visible: Visible[]) {
+  if (course.papers.length === 0) return [{ paper: null, items: visible }];
+  const groups = course.papers.map((p) => ({ paper: p as Paper | null, items: visible.filter((v) => v.ch.paperId === p.id) }));
+  const loose = visible.filter((v) => v.ch.paperId == null || !course.papers.some((p) => p.id === v.ch.paperId));
+  if (loose.length) groups.push({ paper: null, items: loose });
+  return groups;
+}
+
+function PaperGroup({
+  course,
+  paper,
+  filtering,
+  children,
+}: {
+  course: CourseDetail;
+  paper: Paper | null;
+  filtering: boolean;
+  children: React.ReactNode;
+}) {
+  const toast = useToast();
+  const update = useUpdatePaper();
+  const inactive = paper ? !isPaperActive(paper.status) : false;
+  const [show, setShow] = useState(!inactive);
+  useEffect(() => setShow(!inactive), [inactive]);
+  if (!paper) {
+    if (course.papers.length === 0) return <>{children}</>;
+    return (
+      <section className="paper-group">
+        <div className="paper-head">
+          <div className="paper-title">
+            <h2>Other chapters</h2>
+          </div>
+        </div>
+        {children}
+      </section>
+    );
+  }
+  const total = TOPIC_STATUSES.reduce((s, k) => s + paper.counts[k], 0);
+  const hasChapters = Array.isArray(children) ? children.length > 0 : !!children;
+  if (filtering && !hasChapters) return null;
+  return (
+    <section className={clsx("paper-group", inactive && "inactive")} data-paper-status={paper.status}>
+      <div className="paper-head">
+        <div className="paper-title">
+          <span className="paper-code mono">{paper.code}</span>
+          <h2>
+            {paper.name} <span className="faint mono" style={{ fontSize: 12 }}>{paper.short}</span>
+          </h2>
+          {paper.level && <span className="tag">{paper.level}</span>}
+          {inactive && (
+            <span className="tag">{paper.status === "completed" ? "Completed · kept for reference" : "Not sitting · hidden from progress"}</span>
+          )}
+        </div>
+        <div className="paper-controls">
+          <select
+            className="select paper-status"
+            value={paper.status}
+            aria-label={`Status of ${paper.code}`}
+            onChange={(e) =>
+              update.mutate(
+                { id: paper.id, status: e.target.value as PaperStatus },
+                {
+                  onSuccess: () => toast(`${paper.code} marked ${PAPER_STATUS_LABEL[e.target.value as PaperStatus].toLowerCase()}`),
+                  onError: (err) => toast(errorMessage(err), "error"),
+                },
+              )
+            }
+          >
+            {PAPER_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {PAPER_STATUS_LABEL[s]}
+              </option>
+            ))}
+          </select>
+          {inactive && hasChapters && !filtering && (
+            <button className="btn ghost small" onClick={() => setShow((v) => !v)}>
+              {show ? "Hide" : "Show"} chapters
+            </button>
+          )}
+        </div>
+      </div>
+      {(paper.notes || total > 0) && (
+        <div className="paper-meta">
+          {total > 0 && (
+            <div style={{ width: 160 }}>
+              <MasteryStrip counts={paper.counts} thin />
+            </div>
+          )}
+          {total > 0 && <span className="tnum">{pct(paper.mastery)}% · {total} topics</span>}
+          {paper.notes && <span>{paper.notes}</span>}
+        </div>
+      )}
+      {(show || filtering) && children}
+    </section>
+  );
+}
+
 function Chapter({
   course,
   chapter,
@@ -374,7 +483,7 @@ function Chapter({
   const total = chapter.topics.length;
 
   return (
-    <div className={clsx("chapter", open && "open")}>
+    <div className={clsx("chapter", open && "open", !chapter.active && "reference")}>
       <div className="chapter-head">
         <button className="chapter-toggle" onClick={onToggle} aria-expanded={open} aria-label={open ? "Collapse" : "Expand"}>
           <ChevronRight size={15} />
