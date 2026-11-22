@@ -33,6 +33,9 @@ import {
   courses,
   conversations,
   documentCourseLinks,
+  flashcardReviews,
+  flashcards,
+  revisionNotes,
   revisionBlocks,
   revisionPlans,
   documentPages,
@@ -54,6 +57,7 @@ import { createExtractionQueue } from "./materials/store";
 import { registerDocumentRoutes } from "./routes/documents";
 import { registerRevisionRoutes } from "./routes/revision";
 import { registerMistakeRoutes } from "./routes/mistakes";
+import { registerNoteRoutes } from "./routes/notes";
 import { registerTutorRoutes } from "./routes/tutor";
 import {
   buildExams,
@@ -469,6 +473,9 @@ export function createApp({ db, dataDir, ai = createRegistry([]), now = () => ne
       documentCourseLinks: db.select().from(documentCourseLinks).all(),
       revisionPlans: db.select().from(revisionPlans).all(),
       revisionBlocks: db.select().from(revisionBlocks).all(),
+      revisionNotes: db.select().from(revisionNotes).orderBy(asc(revisionNotes.id)).all(),
+      flashcards: db.select().from(flashcards).orderBy(asc(flashcards.id)).all(),
+      flashcardReviews: db.select().from(flashcardReviews).orderBy(asc(flashcardReviews.id)).all(),
       conversations: db.select().from(conversations).orderBy(asc(conversations.id)).all(),
       messages: db.select().from(messages).orderBy(asc(messages.id)).all(),
       mistakes: db.select().from(mistakes).orderBy(asc(mistakes.id)).all(),
@@ -482,6 +489,7 @@ export function createApp({ db, dataDir, ai = createRegistry([]), now = () => ne
   registerTutorRoutes(app, ctx);
   registerMistakeRoutes(app, ctx);
   registerRevisionRoutes(app, ctx);
+  registerNoteRoutes(app, ctx);
 
   app.notFound((c) => c.json({ error: "Not found" } satisfies ApiError, 404));
 

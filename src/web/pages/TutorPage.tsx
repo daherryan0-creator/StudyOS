@@ -25,7 +25,7 @@ import {
   TUTOR_MODE_LABEL,
   type TutorMode,
 } from "@shared/domain";
-import { Markdown } from "../components/Markdown";
+import { Markdown, withCitationLinks } from "../components/Markdown";
 import { ConsentDialog } from "../components/materials";
 import { CurriculumBadge, ErrorState, Loading, Menu, Modal, Spinner, errorMessage, useToast } from "../components/ui";
 import {
@@ -67,15 +67,6 @@ function usageTitle(m: ChatMessage) {
 const stripMistakeTags = (s: string) => s.replace(/<mistake[\s\S]*?(<\/mistake>|$)/g, "").trimEnd();
 
 /** Turn [S1] markers into citation-chip links to the exact document page. */
-function withCitationLinks(content: string, sources: RetrievedSource[]) {
-  return content.replace(/\[S(\d+)\]/g, (all, n: string) => {
-    const s = sources.find((x) => x.n === Number(n));
-    if (!s) return "";
-    const title = `${s.title}${s.pageCount > 1 ? `, page ${s.page}` : ""}`.replace(/"/g, "'");
-    return `[S${n}](/library/${s.documentId}?page=${s.page}#cite "${title}")`;
-  });
-}
-
 // ---------------------------------------------------------------------- page
 
 export function TutorPage() {

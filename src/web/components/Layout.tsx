@@ -3,6 +3,8 @@ import {
   AlarmClock,
   CalendarClock,
   History,
+  Layers,
+  NotebookText,
   LayoutDashboard,
   Library,
   MessageSquareText,
@@ -16,13 +18,14 @@ import { useEffect, useMemo, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import type { TopicDetail } from "@shared/api";
 import { CURRICULA, CURRICULUM_LABEL } from "@shared/domain";
-import { queryClient, useCourses, useMistakes } from "../lib/api";
+import { queryClient, useCourses, useFlashcardDecks, useMistakes } from "../lib/api";
 import { pct } from "../lib/format";
 import { CourseDialog, SessionDialog } from "./dialogs";
 
 export function Layout() {
   const { data: courses } = useCourses();
   const dueMistakes = useMistakes({ status: "open", due: true }).data?.length ?? 0;
+  const dueCards = useFlashcardDecks().data?.reduce((n, d) => n + d.due, 0) ?? 0;
   const [drawer, setDrawer] = useState(false);
   const [newCourse, setNewCourse] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
@@ -76,6 +79,13 @@ export function Layout() {
           </NavLink>
           <NavLink to="/tutor" className={navCls}>
             <MessageSquareText size={16} /> AI tutor
+          </NavLink>
+          <NavLink to="/notes" className={navCls}>
+            <NotebookText size={16} /> Revision notes
+          </NavLink>
+          <NavLink to="/cards" className={navCls}>
+            <Layers size={16} /> Flashcards
+            {!!dueCards && <span className="count">{dueCards} due</span>}
           </NavLink>
           <NavLink to="/library" className={navCls}>
             <Library size={16} /> Library

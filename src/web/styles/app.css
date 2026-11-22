@@ -2838,3 +2838,193 @@ mark {
     font-size: 10.5px;
   }
 }
+
+/* ---------------------------------------------------- revision notes & flashcards */
+.data-flow {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.data-flow p {
+  margin: 0;
+}
+.data-flow p + p {
+  margin-top: 6px;
+}
+.note-body {
+  overflow-wrap: anywhere;
+}
+.note-body .grounding {
+  margin-top: 18px;
+}
+.note-editor {
+  display: grid;
+  gap: 12px;
+}
+.note-editor .textarea {
+  font-size: 13px;
+  line-height: 1.55;
+}
+.note-cards {
+  margin-top: 26px;
+}
+.note-cards-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.note-cards-head h2,
+.card-manager h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-display);
+  font-size: 19px;
+}
+.card-mini-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.card-mini-list li {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+.card-mini-list .prose p {
+  margin: 0;
+}
+.suggest-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+  max-height: 55vh;
+  overflow-y: auto;
+}
+.suggest-list li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-width: 0;
+}
+.suggest-list li > input[type="checkbox"] {
+  margin-top: 10px;
+}
+.suggest-list .grow {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.suggest-list li.off .grow {
+  opacity: 0.45;
+}
+.deck-row .deck-main {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.deck-row.active .title {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.card-manager {
+  margin-top: 30px;
+}
+.card-table {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.card-table li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.card-table .grow {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.card-table .prose p {
+  margin: 0;
+}
+.card-table .sub {
+  font-size: 12px;
+}
+.card-table li.suspended .prose {
+  opacity: 0.5;
+}
+.flashcard {
+  display: grid;
+  gap: 14px;
+}
+.flashcard-face {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--cc, var(--line-strong));
+  border-radius: var(--radius-l);
+  padding: 28px 24px;
+  font-size: 18px;
+  min-height: 120px;
+  overflow-wrap: anywhere;
+}
+.flashcard-face.back {
+  border-top-color: var(--line);
+  background: var(--surface-2);
+  font-size: 16px;
+}
+.show-answer {
+  justify-self: center;
+}
+.show-answer .kbd {
+  margin-left: 6px;
+}
+.rate-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.btn.rate {
+  flex-direction: column;
+  height: auto;
+  padding: 10px 6px;
+  gap: 2px;
+}
+.btn.rate span {
+  font-size: 11.5px;
+}
+.btn.rate-1 strong {
+  color: var(--danger);
+}
+.btn.rate-4 strong {
+  color: var(--st-confident);
+}
+.center {
+  text-align: center;
+}
+@media (max-width: 560px) {
+  .flashcard-face {
+    padding: 20px 16px;
+    font-size: 16px;
+  }
+  .rate-row {
+    gap: 6px;
+  }
+}

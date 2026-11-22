@@ -23,9 +23,19 @@ import { TopicPage } from "./pages/TopicPage";
 import { DocumentPage } from "./pages/DocumentPage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { MistakesPage } from "./pages/MistakesPage";
+import { NotePage, NotesListPage } from "./pages/NotesPage";
+import { CardsPage } from "./pages/CardsPage";
 import { TutorPage } from "./pages/TutorPage";
 
 applyTheme(getThemePref());
+// Load KaTeX's main fonts up front: otherwise maths can render invisibly for a moment
+// the first time it appears (e.g. on a flashcard's answer side).
+try {
+  void document.fonts.load("1em KaTeX_Main");
+  void document.fonts.load("italic 1em KaTeX_Math");
+} catch {
+  /* fonts API unavailable: maths still renders once the fonts arrive */
+}
 watchSystemTheme();
 
 function NotFound() {
@@ -59,6 +69,9 @@ const router = createBrowserRouter([
       { path: "/revise", element: <RevisionListPage /> },
       { path: "/revise/new", element: <RevisionNewPage /> },
       { path: "/revise/:id", element: <RevisionPlanPage /> },
+      { path: "/notes", element: <NotesListPage /> },
+      { path: "/notes/:id", element: <NotePage /> },
+      { path: "/cards", element: <CardsPage /> },
       { path: "*", element: <NotFound /> },
     ],
   },

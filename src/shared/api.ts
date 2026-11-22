@@ -446,3 +446,61 @@ export interface RevisionStart {
   draft: string;
 }
 
+
+// ------------------------------------------------------- notes & flashcards
+
+export interface RevisionNoteSummary {
+  id: number;
+  course: CourseRef;
+  chapter: { id: number; title: string } | null;
+  topic: { id: number; title: string } | null;
+  title: string;
+  origin: "ai" | "manual";
+  edited: boolean;
+  grounding: Grounding;
+  cardCount: number;
+  updatedAt: string;
+}
+
+export interface RevisionNote extends RevisionNoteSummary {
+  content: string;
+  sources: RetrievedSource[];
+  cited: number[];
+  provider: string;
+  model: string;
+  createdAt: string;
+}
+
+export interface Flashcard {
+  id: number;
+  course: CourseRef;
+  topic: { id: number; title: string } | null;
+  noteId: number | null;
+  front: string;
+  back: string;
+  origin: "manual" | "notes" | "ai";
+  intervalDays: number;
+  ease: number;
+  reps: number;
+  lapses: number;
+  due: string;
+  isDue: boolean;
+  suspended: boolean;
+  lastReviewedAt: string | null;
+  /** Days until the next exam for this course (caps intervals), if any. */
+  daysToExam: number | null;
+}
+
+export interface FlashcardDeck {
+  course: CourseRef;
+  total: number;
+  due: number;
+  newCards: number;
+  reviewedToday: number;
+  nextExam: { title: string; date: string; daysToExam: number } | null;
+}
+
+export interface CardSuggestion {
+  front: string;
+  back: string;
+}

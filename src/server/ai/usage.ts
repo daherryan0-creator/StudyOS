@@ -10,6 +10,8 @@ import { costOf, type CatalogModel, type TokenUsage } from "../../shared/models"
 import type { DB } from "../db/client";
 import { aiUsage, settings } from "../db/schema";
 
+export type AiPurpose = (typeof aiUsage.$inferInsert)["purpose"];
+
 const providerLimits = z.object({
   anthropic: z.number().min(0).max(1000).nullable(),
   openai: z.number().min(0).max(1000).nullable(),
@@ -46,7 +48,7 @@ export function recordUsage(
   entry: {
     provider: string;
     model: string;
-    purpose: "chat" | "transcribe" | "test";
+    purpose: AiPurpose;
     conversationId?: number | null;
     usage: TokenUsage;
     costUsd: number;

@@ -10,6 +10,7 @@ import { Link } from "react-router";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import type { RetrievedSource } from "@shared/api";
 
 const remarkPlugins = [remarkGfm, remarkMath];
 const rehypePlugins: Parameters<typeof ReactMarkdown>[0]["rehypePlugins"] = [
@@ -45,3 +46,13 @@ export const Markdown = memo(function Markdown({ source }: { source: string }) {
     </div>
   );
 });
+
+/** Turn validated [S#] markers into citation chips linking to the cited page; drop unknown ones. */
+export function withCitationLinks(content: string, sources: RetrievedSource[]) {
+  return content.replace(/\[S(\d+)\]/g, (_all, n: string) => {
+    const s = sources.find((x) => x.n === Number(n));
+    if (!s) return "";
+    const title = `${s.title}${s.pageCount > 1 ? `, page ${s.page}` : ""}`.replace(/"/g, "'");
+    return `[S${n}](/library/${s.documentId}?page=${s.page}#cite "${title}")`;
+  });
+}

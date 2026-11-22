@@ -34,9 +34,17 @@ import type {
   RevisionPlan,
   RevisionPlanSummary,
   RevisionStart,
+  CardSuggestion,
+  Flashcard,
+  FlashcardDeck,
+  RevisionNote,
+  RevisionNoteSummary,
 } from "@shared/api";
 import type { z } from "zod";
 import type {
+  cardCreateSchema,
+  noteCreateSchema,
+  noteDraftSchema,
   revisionPlanCreateSchema,
   AiConsentScope,
   conversationCreateSchema,
@@ -78,6 +86,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
   if (res.status === 204) return undefined as T;
   const data = (await res.json().catch(() => null)) as unknown;
+  if (res.status === 409 && data && typeof data === "object" && "consentRequired" in data)
+    throw new ConsentRequiredError(data as ConsentRequired);
   if (!res.ok) {
     const err = (data ?? {}) as Partial<ApiError>;
     throw new ApiRequestError(err.error ?? `Request failed (${res.status})`, res.status, err.issues);
@@ -478,3 +488,42 @@ export const useSetTimeLeft = () =>
   );
 export const useDeleteRevisionPlan = () => useApiMutation((id: number) => api.del(`/revision/plans/${id}`));
 
+
+// ------------------------------------------------------- notes & flashcards
+export const useNotes = (filter: { courseId?: number; topicId?: number } = {}) => {
+  const qs = new URLSearchParams();
+  if (filter.courseId) qs.set("courseId", String(filter.courseId));
+  if (filter.topicId) qs.set("topicId", String(filter.topicId));
+  return useQuery({ queryKey: ["notes", filter], queryFn: () => api.get<RevisionNoteSummary[]>(`/notes?${qs}`) });
+};
+export const useNote = (id: number) =>
+  useQuery({ queryKey: ["note", id], queryFn: () => api.get<RevisionNote>(`/notes/${id}`), enabled: Number.isFinite(id) });
+export const useCreateNote = () => useApiMutation((v: In<typeof noteCreateSchema>) => api.post<RevisionNote>("/notes", v));
+/** May throw ConsentRequiredError (409) before anything is sent. */
+export const useDraftNote = () => useApiMutation((v: In<typeof noteDraftSchema>) => api.post<RevisionNote>("/notes/draft", v));
+export const useUpdateNote = () =>
+  useApiMutation(({ id, ...v }: { id: number; title?: string; content?: string }) => api.patch<RevisionNote>(`/notes/${id}`, v));
+export const useDeleteNote = () => useApiMutation((id: number) => api.del(`/notes/${id}`));
+
+export const useFlashcardDecks = () =>
+  useQuery({ queryKey: ["flashcard-decks"], queryFn: () => api.get<FlashcardDeck[]>("/flashcards/decks") });
+export const useFlashcards = (filter: { courseId?: number; noteId?: number; due?: boolean } = {}, enabled = true) => {
+  const qs = new URLSearchParams();
+  if (filter.courseId) qs.set("courseId", String(filter.courseId));
+  if (filter.noteId) qs.set("noteId", String(filter.noteId));
+  if (filter.due) qs.set("due", "1");
+  return useQuery({ queryKey: ["flashcards", filter], queryFn: () => api.get<Flashcard[]>(`/flashcards?${qs}`), enabled });
+};
+export const useCreateCards = () => useApiMutation((v: In<typeof cardCreateSchema>) => api.post<Flashcard[]>("/flashcards", v));
+/** Nothing is saved. With ai: true it may throw ConsentRequiredError. */
+export const useSuggestCards = () =>
+  useApiMutation((v: { noteId: number; ai: boolean }) =>
+    api.post<{ cards: CardSuggestion[]; via: "local" | "ai"; model?: string }>("/flashcards/suggest", v),
+  );
+export const useUpdateCard = () =>
+  useApiMutation(({ id, ...v }: { id: number; front?: string; back?: string; suspended?: boolean }) =>
+    api.patch<Flashcard>(`/flashcards/${id}`, v),
+  );
+export const useDeleteCard = () => useApiMutation((id: number) => api.del(`/flashcards/${id}`));
+export const useReviewCard = () =>
+  useApiMutation(({ id, rating }: { id: number; rating: 1 | 2 | 3 | 4 }) => api.post<Flashcard>(`/flashcards/${id}/review`, { rating }));

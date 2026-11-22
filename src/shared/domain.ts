@@ -479,3 +479,52 @@ export const blockCompleteSchema = z.object({
 
 export const timeLeftSchema = z.object({ hoursLeft: z.number().min(0).max(16) });
 
+
+// ------------------------------------------------------- notes & flashcards
+
+const optId = z.number().int().positive().nullable().optional();
+export const noteCreateSchema = z.object({
+  courseId: z.number().int().positive(),
+  chapterId: optId,
+  topicId: optId,
+  title: z.string().trim().min(1).max(160),
+  content: z.string().max(40000).default(""),
+});
+export const noteUpdateSchema = z.object({
+  title: z.string().trim().min(1).max(160).optional(),
+  content: z.string().max(40000).optional(),
+});
+/** Draft concise notes with AI from this course's materials (nothing saved until it succeeds). */
+export const noteDraftSchema = z
+  .object({
+    courseId: z.number().int().positive(),
+    chapterId: optId,
+    topicId: optId,
+    /** Optional extra focus from the student, e.g. "derivations only". */
+    focus: z.string().trim().max(300).default(""),
+    /** Catalog model id; null = default model. */
+    model: z.string().max(200).nullable().optional(),
+  })
+  .refine((v) => v.chapterId || v.topicId, { message: "Choose a chapter or topic" });
+
+const cardText = z.string().trim().min(1).max(2000);
+export const cardCreateSchema = z.object({
+  courseId: z.number().int().positive(),
+  chapterId: optId,
+  topicId: optId,
+  noteId: optId,
+  origin: z.enum(["manual", "notes", "ai"]).default("manual"),
+  cards: z.array(z.object({ front: cardText, back: cardText })).min(1).max(60),
+});
+export const cardUpdateSchema = z.object({
+  front: cardText.optional(),
+  back: cardText.optional(),
+  suspended: z.boolean().optional(),
+});
+export const cardReviewSchema = z.object({ rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]) });
+/** Suggest cards from a note: on this Mac (pattern-based) or with AI. Nothing is saved. */
+export const cardSuggestSchema = z.object({
+  noteId: z.number().int().positive(),
+  ai: z.boolean().default(false),
+  model: z.string().max(200).nullable().optional(),
+});

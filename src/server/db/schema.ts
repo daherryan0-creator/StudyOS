@@ -342,7 +342,7 @@ export const aiUsage = sqliteTable(
     id: integer("id").primaryKey({ autoIncrement: true }),
     provider: text("provider").notNull(),
     model: text("model").notNull(),
-    purpose: text("purpose").$type<"chat" | "transcribe" | "test">().notNull(),
+    purpose: text("purpose").$type<"chat" | "transcribe" | "test" | "notes" | "flashcards">().notNull(),
     conversationId: integer("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
     inputTokens: integer("input_tokens").notNull().default(0),
     cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
@@ -412,3 +412,82 @@ export const revisionBlocks = sqliteTable(
   (t) => [index("revision_blocks_plan_idx").on(t.planId)],
 );
 
+
+// ---------------------------------------------------------------- notes & flashcards
+
+/** Concise revision notes for a topic or chapter: AI-drafted from the student's materials or written by hand. */
+export const revisionNotes = sqliteTable(
+  "revision_notes",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    courseId: integer("course_id")
+      .notNull()
+      .references(() => courses.id, { onDelete: "cascade" }),
+    chapterId: integer("chapter_id").references(() => chapters.id, { onDelete: "set null" }),
+    topicId: integer("topic_id").references(() => topics.id, { onDelete: "set null" }),
+    title: text("title").notNull(),
+    /** Markdown with $inline$ / $$display$$ LaTeX and validated [S#] citations. */
+    content: text("content").notNull().default(""),
+    /** JSON: RetrievedSource[] the draft was written from. */
+    sources: text("sources").notNull().default("[]"),
+    /** JSON: number[] of source labels the draft cites (validated). */
+    cited: text("cited").notNull().default("[]"),
+    grounding: text("grounding").$type<Grounding>().notNull().default("none"),
+    origin: text("origin").$type<"ai" | "manual">().notNull().default("manual"),
+    /** True once the student edits an AI draft. */
+    edited: integer("edited", { mode: "boolean" }).notNull().default(false),
+    provider: text("provider").notNull().default(""),
+    model: text("model").notNull().default(""),
+    createdAt: createdAt(),
+    updatedAt: text("updated_at")
+      .notNull()
+      .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ','now'))`),
+  },
+  (t) => [index("revision_notes_course_idx").on(t.courseId)],
+);
+
+/** Flashcards with spaced-repetition state (see src/shared/srs.ts). */
+export const flashcards = sqliteTable(
+  "flashcards",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    courseId: integer("course_id")
+      .notNull()
+      .references(() => courses.id, { onDelete: "cascade" }),
+    chapterId: integer("chapter_id").references(() => chapters.id, { onDelete: "set null" }),
+    topicId: integer("topic_id").references(() => topics.id, { onDelete: "set null" }),
+    noteId: integer("note_id").references(() => revisionNotes.id, { onDelete: "set null" }),
+    /** Markdown + LaTeX. */
+    front: text("front").notNull(),
+    back: text("back").notNull(),
+    origin: text("origin").$type<"manual" | "notes" | "ai">().notNull().default("manual"),
+    intervalDays: integer("interval_days").notNull().default(0),
+    ease: real("ease").notNull().default(2.5),
+    reps: integer("reps").notNull().default(0),
+    lapses: integer("lapses").notNull().default(0),
+    /** Calendar date YYYY-MM-DD when the card is next due. */
+    due: text("due").notNull(),
+    lastReviewedAt: text("last_reviewed_at"),
+    suspended: integer("suspended", { mode: "boolean" }).notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [index("flashcards_course_due_idx").on(t.courseId, t.due)],
+);
+
+/** Append-only log of flashcard reviews. */
+export const flashcardReviews = sqliteTable(
+  "flashcard_reviews",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    cardId: integer("card_id")
+      .notNull()
+      .references(() => flashcards.id, { onDelete: "cascade" }),
+    /** 1 again, 2 hard, 3 good, 4 easy. */
+    rating: integer("rating").notNull(),
+    intervalDays: integer("interval_days").notNull(),
+    /** Calendar date YYYY-MM-DD. */
+    date: text("date").notNull(),
+    reviewedAt: text("reviewed_at").notNull(),
+  },
+  (t) => [index("flashcard_reviews_card_idx").on(t.cardId)],
+);
