@@ -43,6 +43,7 @@ export function mistakeRows(db: DB, today: string, where?: SQL): Mistake[] {
       nextReviewOn: m.nextReviewOn,
       streak: m.streak,
       lastResult: m.lastResult ?? null,
+      lastPassOn: m.lastPassOn ?? null,
       activeRetest: active.get(m.id) ?? null,
       due: m.status === "open" && !!m.nextReviewOn && m.nextReviewOn <= today,
       createdAt: m.createdAt,
@@ -109,7 +110,7 @@ export function registerMistakeRoutes(app: Hono, ctx: RouteContext) {
       patch.lastReviewedAt = now().toISOString();
       patch.nextReviewOn = nextReviewDate(today(), m.reviewCount + 1);
     }
-    if (input.status === "open" && m.status === "resolved") Object.assign(patch, { nextReviewOn: today(), streak: 0 });
+    if (input.status === "open" && m.status === "resolved") Object.assign(patch, { nextReviewOn: today(), streak: 0, lastPassOn: null });
     db.update(mistakes).set(patch).where(eq(mistakes.id, id)).run();
     return c.json(mistakeRows(db, today(), eq(mistakes.id, id))[0]);
   });

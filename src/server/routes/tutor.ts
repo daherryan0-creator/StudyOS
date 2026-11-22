@@ -27,6 +27,8 @@ import { z } from "zod";
 import type { DB } from "../db/client";
 import { chapters, conversations, courses, documents, messages, mistakes, solveAttempts, topics } from "../db/schema";
 import { HINT_INSTRUCTION } from "../../shared/solve";
+import { extractReferenceTags, streamSafeText } from "../verify/answers";
+import { storeReferences } from "./solve";
 import { body, idParam, notFound, type RouteContext } from "../http";
 import { USAGE_LIMIT_CODE } from "../ai/chatgpt/connection";
 import {
@@ -460,6 +462,7 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
         model: catalog.label,
       });
       let raw = "";
+      let streamed = 0;
       let model = apiModel;
       let usage = NO_USAGE;
       let costUsd = 0;
@@ -474,7 +477,12 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
         )) {
           if (ev.type === "text") {
             raw += ev.text;
-            await send({ type: "delta", text: ev.text });
+            // Never stream hidden reference tags: only send text that is safely before any "<answer".
+            const visible = streamSafeText(raw);
+            if (visible.length > streamed) {
+              await send({ type: "delta", text: visible.slice(streamed) });
+              streamed = visible.length;
+            }
           } else {
             usage = ev.usage;
             model = ev.model;
@@ -509,7 +517,10 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
         return;
       }
 
-      const p = postProcess(raw, retrieved.sources, retrieved.texts);
+      // Hidden reference answers (Guided Solve) are stored for checking, never shown or kept in the message.
+      const hidden = extractReferenceTags(raw);
+      storeReferences(db, conv.id, hidden.refs, now().toISOString());
+      const p = postProcess(hidden.content, retrieved.sources, retrieved.texts);
       const [asst] = db
         .insert(messages)
         .values({

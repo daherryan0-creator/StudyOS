@@ -3082,3 +3082,74 @@ mark {
 .solve-steps .faint {
   margin-left: 6px;
 }
+
+/* ---------------------------------------------------- verified answers */
+.solve-note {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+}
+.solve-result {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.solve-result.correct {
+  border-left-color: var(--st-confident);
+}
+.solve-result.incorrect {
+  border-left-color: var(--danger);
+}
+.solve-result.review {
+  border-left-color: var(--st-reviewing);
+}
+.solve-result-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.solve-checks {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.solve-reasons .prose p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+}
+.tag.good {
+  color: var(--st-confident);
+}
+.part-label {
+  width: 56px;
+  flex: none;
+}
+.field-row .grow {
+  flex: 1;
+  min-width: 0;
+}
+.check-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 13px;
+}
+.field-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  min-width: 0;
+}
+@media (max-width: 560px) {
+  .field-row {
+    flex-wrap: wrap;
+  }
+}

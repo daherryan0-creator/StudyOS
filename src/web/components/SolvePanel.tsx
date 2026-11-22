@@ -1,17 +1,39 @@
 /**
- * Guided Solve controls shown in a tutor conversation that belongs to a solve
- * attempt: the next hint (one level at a time), "Check my working", and finishing
- * with an honest verdict. Hints and checks are ordinary messages the student sees.
+ * Guided Solve controls in a tutor conversation that belongs to a solve attempt.
+ * - In progress: the next hint (one level at a time), "Check my working", Submit answer, Discard.
+ *   Leaving is fine: the attempt simply stays paused, with no effect.
+ * - Submitted answers are checked by calculation on this Mac (not by the AI's opinion).
+ *   Uncertain checks wait for the student's review; nothing is marked wrong on a guess.
  */
 import clsx from "clsx";
-import { CheckCheck, Flag, Lightbulb } from "lucide-react";
+import { CheckCheck, CircleHelp, Flag, Lightbulb, Plus, Send, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
-import type { SolveAttempt } from "@shared/api";
+import type { SolveAttempt, SolveFinish } from "@shared/api";
 import { HINT_LABEL, SOLVE_OUTCOME_LABEL, nextHintLevel, type HintLevel } from "@shared/solve";
-import { Modal, errorMessage, useToast } from "./ui";
-import { useFinishSolve } from "../lib/api";
+import { Markdown } from "./Markdown";
+import { ConfirmDialog, Modal, errorMessage, useToast } from "./ui";
+import { useAbandonSolve, useReviewSolve, useSubmitSolve } from "../lib/api";
 import { formatDate } from "../lib/format";
+
+const VERDICT_LABEL = { correct: "Correct", incorrect: "Incorrect", review: "Needs your review" } as const;
+const partName = (p: string) => (p ? `Part (${p})` : "Answer");
+
+/** Toast text for a checked/reviewed attempt, including retest consequences. */
+function resultMessage(a: SolveFinish): string {
+  if (a.status === "review") return "Flagged for your review: the check couldn't confirm it either way.";
+  const label = a.outcome ? SOLVE_OUTCOME_LABEL[a.outcome] : "Checked";
+  if (a.retest) {
+    const next = formatDate(a.retest.nextReviewOn, { day: "numeric", month: "short" });
+    if (a.retest.resolved) return `${label}. Two independent passes on different days: mistake resolved.`;
+    if (a.retest.result === "pass")
+      return a.retest.sameDay ? `${label}. A second pass needs to be on another day to count.` : `${label}. Retest passed; next one ${next}.`;
+    if (a.retest.result === "assisted") return `${label}. Not a pass yet (you had help): it comes back tomorrow.`;
+    return `${label}. It comes back tomorrow.`;
+  }
+  if (a.loggedMistakeId) return `${label}. Added to your mistake notebook for a retest.`;
+  return label;
+}
 
 export function SolvePanel({
   attempt,
@@ -28,19 +50,22 @@ export function SolvePanel({
   onHint: (level: HintLevel) => void;
   onCheck: () => void;
 }) {
-  const [finishing, setFinishing] = useState(false);
-  if (attempt.status === "finished")
+  const [submitting, setSubmitting] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  const abandon = useAbandonSolve();
+
+  if (attempt.status === "abandoned")
     return (
       <div className="solve-panel done">
         <span>
-          <Flag size={14} /> {attempt.outcome ? SOLVE_OUTCOME_LABEL[attempt.outcome] : "Finished"}
-          {attempt.hints > 0 && ` · ${attempt.hints} hint${attempt.hints > 1 ? "s" : ""}`}
+          <Trash2 size={14} /> Discarded. It has no effect on your mistakes or progress.
         </span>
         <Link to="/solve" className="btn ghost small">
           Guided solving
         </Link>
       </div>
     );
+  if (attempt.status === "review" || attempt.status === "finished") return <CheckedPanel attempt={attempt} />;
 
   const next = nextHintLevel(attempt.highestHint);
   return (
@@ -72,67 +97,189 @@ export function SolvePanel({
         >
           <CheckCheck size={14} /> Check my working
         </button>
-        <button type="button" className="btn ghost small" disabled={busy || !hasMessages} onClick={() => setFinishing(true)}>
-          <Flag size={14} /> Finish
+        <button
+          type="button"
+          className="btn primary small"
+          disabled={busy || (!hasMessages && attempt.source !== "own")}
+          onClick={() => setSubmitting(true)}
+        >
+          <Send size={14} /> Submit answer
+        </button>
+        <button type="button" className="btn ghost icon small" aria-label="Discard attempt" title="Discard (no effect)" onClick={() => setDiscarding(true)}>
+          <Trash2 size={14} />
         </button>
       </div>
-      {finishing && <FinishDialog attempt={attempt} onClose={() => setFinishing(false)} />}
+      <p className="solve-note faint">You can leave at any time: an unfinished attempt just waits here and never counts against you.</p>
+      {submitting && <SubmitDialog attempt={attempt} onClose={() => setSubmitting(false)} />}
+      <ConfirmDialog
+        open={discarding}
+        onClose={() => setDiscarding(false)}
+        title="Discard this attempt?"
+        body="It stays in your history as discarded and has no effect on your mistakes or progress. The conversation is kept."
+        confirmLabel="Discard"
+        onConfirm={() => abandon.mutate(attempt.id, { onSuccess: () => setDiscarding(false) })}
+      />
     </div>
   );
 }
 
-function FinishDialog({ attempt, onClose }: { attempt: SolveAttempt; onClose: () => void }) {
-  const finish = useFinishSolve();
+function SubmitDialog({ attempt, onClose }: { attempt: SolveAttempt; onClose: () => void }) {
+  const submit = useSubmitSolve();
   const toast = useToast();
+  const [parts, setParts] = useState<string[]>(attempt.expectedParts.length ? attempt.expectedParts : [""]);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [useKey, setUseKey] = useState(false);
+  const [key, setKey] = useState<Record<string, string>>({});
   const [note, setNote] = useState("");
-  const done = (correct: boolean) =>
-    finish.mutate(
-      { id: attempt.id, correct, note },
-      {
-        onSuccess: (a) => {
-          const label = a.outcome ? SOLVE_OUTCOME_LABEL[a.outcome] : "Finished";
-          if (a.retest)
-            toast(
-              a.retest.resolved
-                ? `${label}. Retest passed twice in a row: mistake resolved`
-                : a.retest.passed
-                  ? `${label}. Retest passed: next one ${formatDate(a.retest.nextReviewOn, { day: "numeric", month: "short" })}`
-                  : `${label}. Not a pass yet: it comes back tomorrow`,
-            );
-          else if (a.loggedMistakeId) toast(`${label}. Added to your mistake notebook for a retest tomorrow`);
-          else toast(label);
-          onClose();
-        },
-        onError: (e) => toast(errorMessage(e), "error"),
-      },
-    );
+  const filled = parts.some((p) => answers[p]?.trim());
+  const noRef = attempt.expectedParts.length === 0;
+
   return (
     <Modal
       open
       onClose={onClose}
-      title="How did it go?"
-      description={
-        attempt.highestHint >= 4
-          ? "You saw the full solution, so this is recorded as “Solution shown” and comes back as a retest."
-          : attempt.mistakeId
-            ? "This is a retest: only a correct answer with no hints counts as a pass. Two passes in a row resolve the mistake."
-            : "Be honest: anything short of solving it on your own goes into your mistake notebook for a retest."
+      title="Submit your final answer"
+      description="Checked by calculation on this Mac: equivalent forms, units and rounding are accepted. If the check can't be sure, it's flagged for your review, never marked wrong."
+      onSubmit={() =>
+        filled &&
+        submit.mutate(
+          { id: attempt.id, answers, answerKey: useKey ? key : {}, note },
+          {
+            onSuccess: (r) => {
+              toast(resultMessage(r), r.verdict === "incorrect" ? "error" : undefined);
+              onClose();
+            },
+            onError: (e) => toast(errorMessage(e), "error"),
+          },
+        )
       }
       footer={
         <>
-          <button type="button" className="btn ghost" onClick={() => done(false)} disabled={finish.isPending}>
-            I didn't get there
+          <button type="button" className="btn ghost" onClick={onClose}>
+            Cancel
           </button>
-          <button type="button" className="btn primary" onClick={() => done(true)} disabled={finish.isPending}>
-            I got a correct answer
+          <button type="submit" className="btn primary" disabled={!filled || submit.isPending}>
+            Check my answer
           </button>
         </>
       }
     >
+      {parts.map((p, i) => (
+        <div key={i} className="field-row">
+          {!attempt.expectedParts.length && parts.length > 1 && (
+            <input
+              className="input part-label"
+              value={p}
+              aria-label="Part label"
+              placeholder="a"
+              onChange={(e) => {
+                const v = e.target.value.trim().slice(0, 12);
+                setParts(parts.map((x, j) => (j === i ? v : x)));
+                setAnswers(({ [p]: old, ...rest }) => ({ ...rest, [v]: old ?? "" }));
+              }}
+            />
+          )}
+          <label className="field grow">
+            <span>{partName(p)}</span>
+            <input
+              className="input mono"
+              value={answers[p] ?? ""}
+              onChange={(e) => setAnswers({ ...answers, [p]: e.target.value })}
+              placeholder="e.g. 7.69 km/s · 3x^2 cos(x^3) · x = 2, -3"
+              autoFocus={i === 0}
+            />
+          </label>
+          {useKey && (
+            <label className="field grow">
+              <span>Answer key</span>
+              <input className="input mono" value={key[p] ?? ""} onChange={(e) => setKey({ ...key, [p]: e.target.value })} placeholder="from the book / mark scheme" />
+            </label>
+          )}
+        </div>
+      ))}
+      {!attempt.expectedParts.length && (
+        <button type="button" className="btn ghost small" onClick={() => setParts([...parts.map((x, j) => x || String.fromCharCode(97 + j)), String.fromCharCode(97 + parts.length)])}>
+          <Plus size={13} /> Another part
+        </button>
+      )}
+      <label className="check-row">
+        <input type="checkbox" checked={useKey} onChange={(e) => setUseKey(e.target.checked)} />
+        <span>I have the answer from the book or mark scheme (trusted over the tutor's answer)</span>
+      </label>
+      {noRef && !useKey && (
+        <p className="faint" style={{ fontSize: 13 }}>
+          The tutor hasn't recorded a reference answer for this problem, so without an answer key it will be flagged for your review.
+        </p>
+      )}
       <label className="field">
-        <span>What tripped you up? (optional, for your history)</span>
+        <span>Anything that tripped you up? (optional)</span>
         <input className="input" value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} />
       </label>
     </Modal>
+  );
+}
+
+function CheckedPanel({ attempt }: { attempt: SolveAttempt }) {
+  const review = useReviewSolve();
+  const toast = useToast();
+  const decide = (correct: boolean) =>
+    review.mutate(
+      { id: attempt.id, correct },
+      { onSuccess: (r) => toast(resultMessage(r)), onError: (e) => toast(errorMessage(e), "error") },
+    );
+  return (
+    <div className={clsx("solve-result", attempt.status === "review" ? "review" : attempt.verdict)}>
+      <div className="solve-result-head">
+        {attempt.status === "review" ? <CircleHelp size={15} /> : <Flag size={15} />}
+        <strong>
+          {attempt.status === "review" ? "Needs your review" : attempt.outcome ? SOLVE_OUTCOME_LABEL[attempt.outcome] : "Checked"}
+        </strong>
+        {attempt.evidence && (
+          <span className="faint">{attempt.evidence === "verified" ? " · checked by calculation" : " · decided by you after review"}</span>
+        )}
+      </div>
+      <ul className="solve-checks">
+        {attempt.verification.map((c) => {
+          const ref = attempt.references.find((r) => r.part === c.part);
+          return (
+            <li key={c.part || "_"}>
+              <span className={clsx("tag", c.verdict === "correct" ? "good" : c.verdict === "incorrect" ? "warn" : "")}>
+                {partName(c.part)}: {VERDICT_LABEL[c.verdict]}
+              </span>
+              <span className="mono"> {attempt.answers[c.part] ?? ""}</span>
+              {ref && (
+                <span className="faint">
+                  {" "}
+                  · reference ({ref.source === "student" ? "your answer key" : ref.checked ? "tutor, checked" : "tutor, unchecked"}):{" "}
+                  <span className="mono">{ref.value}</span>
+                </span>
+              )}
+              <div className="faint solve-reasons">
+                <Markdown source={c.reasons.join(" ")} />
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {attempt.status === "review" ? (
+        <>
+          <p className="faint" style={{ fontSize: 13 }}>
+            Compare with the working or the mark scheme (ask the tutor if you're unsure), then decide. Nothing counts until you do.
+          </p>
+          <div className="btn-row">
+            <button className="btn small" disabled={review.isPending} onClick={() => decide(false)}>
+              My answer is wrong
+            </button>
+            <button className="btn primary small" disabled={review.isPending} onClick={() => decide(true)}>
+              My answer is right
+            </button>
+          </div>
+        </>
+      ) : (
+        <Link to="/solve" className="btn ghost small">
+          Guided solving
+        </Link>
+      )}
+    </div>
   );
 }

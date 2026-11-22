@@ -34,9 +34,9 @@ export function MistakesPage() {
           <span className="eyebrow">Mistake notebook</span>
           <h1>{due.length ? `${due.length} due for review` : "Recurring misunderstandings"}</h1>
           <p className="lede">
-            Mistakes come from the tutor, from guided solves you didn't finish on your own, or from you. Retest one to
-            get a fresh question aimed at it: solve it with no hints to pass. {PASSES_TO_RESOLVE} passes in a row resolve it;
-            anything less brings it back tomorrow.
+            Mistakes come from the tutor, from guided solves you couldn't do independently, or from you. Retest one to get a
+            fresh question aimed at it. A pass means your answer is checked correct with no hints; {PASSES_TO_RESOLVE} passes on
+            different days resolve it. Reading an explanation or leaving a retest unfinished never counts either way.
           </p>
         </div>
         <div className="btn-row">
@@ -105,8 +105,9 @@ export function MistakesPage() {
                   )}
                   {m.occurrences > 1 && ` · seen ${m.occurrences}×`}
                   {` · ${m.origin === "tutor" ? "spotted by tutor" : m.origin === "solve" ? "from a guided solve" : "added by you"} ${relativeTime(m.createdAt)}`}
-                  {m.status === "open" && m.streak > 0 && ` · passed ${m.streak} of ${PASSES_TO_RESOLVE}`}
-                  {m.lastResult === "fail" && m.status === "open" && " · last retest not passed"}
+                  {m.status === "open" && m.streak > 0 && ` · passed ${m.streak} of ${PASSES_TO_RESOLVE}${m.lastPassOn ? ` (last ${formatDate(m.lastPassOn, { day: "numeric", month: "short" })})` : ""}`}
+                  {m.status === "open" && m.lastResult === "fail" && " · last retest: incorrect"}
+                  {m.status === "open" && m.lastResult === "assisted" && " · last retest: correct with help (not a pass)"}
                   {m.status === "open" && m.nextReviewOn && !m.due && ` · next review ${formatDate(m.nextReviewOn, { day: "numeric", month: "short" })}`}
                 </div>
               </div>

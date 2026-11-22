@@ -8,11 +8,20 @@ import { Lightbulb, MessageSquareText, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { CURRICULUM_LABEL } from "@shared/domain";
-import { SOLVE_OUTCOME_LABEL, needsRetest } from "@shared/solve";
+import type { SolveAttempt } from "@shared/api";
+import { PAUSED_AFTER_MS, SOLVE_OUTCOME_LABEL, needsRetest } from "@shared/solve";
 import { ErrorState, Loading, Spinner, errorMessage, useToast } from "../components/ui";
 import { useCourse, useCourses, useSolveAttempts, useStartSolve } from "../lib/api";
 import { relativeTime } from "../lib/format";
 import { CourseSelect } from "./NotesPage";
+
+/** In progress, paused (left for a while: no effect), waiting for review, discarded, or the checked outcome. */
+function statusLabel(a: SolveAttempt): string {
+  if (a.status === "abandoned") return "Discarded";
+  if (a.status === "review") return "Needs your review";
+  if (a.status === "active") return Date.now() - Date.parse(a.updatedAt) > PAUSED_AFTER_MS ? "Paused" : "In progress";
+  return a.outcome ? SOLVE_OUTCOME_LABEL[a.outcome] : "Finished";
+}
 
 type StartInput = Parameters<ReturnType<typeof useStartSolve>["mutate"]>[0];
 
@@ -36,7 +45,8 @@ export function SolvePage() {
           <h1>Solve it yourself, with hints when you need them</h1>
           <p className="lede">
             Try first. Ask for one hint at a time (which idea applies, setting it up, the next step), get your working checked,
-            and see the full solution only if you ask. Each attempt is recorded honestly so weak spots come back.
+            and see the full solution only if you ask. Your final answer is checked by calculation, not by the AI's opinion.
+            Leaving or discarding an attempt never counts against you.
           </p>
         </div>
       </header>
@@ -69,8 +79,8 @@ export function SolvePage() {
                     {` · ${a.hints} hint${a.hints === 1 ? "" : "s"} · ${relativeTime(a.createdAt)}`}
                   </div>
                 </div>
-                <span className={clsx("tag", a.outcome && needsRetest(a.outcome) && "warn")}>
-                  {a.outcome ? SOLVE_OUTCOME_LABEL[a.outcome] : "In progress"}
+                <span className={clsx("tag", a.outcome === "correct_alone" && "good", (a.outcome === "incorrect" || a.status === "review") && "warn")}>
+                  {statusLabel(a)}
                 </span>
                 <div className="btn-row" style={{ gap: 2 }}>
                   {a.conversationId && (
@@ -78,7 +88,7 @@ export function SolvePage() {
                       <MessageSquareText size={13} />
                     </Link>
                   )}
-                  {a.outcome && needsRetest(a.outcome) && (a.topic || a.chapter) && (
+                  {a.status === "finished" && a.outcome && needsRetest(a.outcome) && (a.topic || a.chapter) && (
                     <button
                       className="btn ghost small"
                       disabled={start.isPending}

@@ -402,9 +402,9 @@ export function registerRevisionRoutes(app: Hono, ctx: RouteContext) {
     if (b.topicId) {
       const t = db.select().from(topics).where(eq(topics.id, b.topicId)).get();
       if (t) {
-        let target: TopicStatus = "learning";
-        if (b.phase === "practice" && input.confidence >= 5) target = "confident";
-        else if (b.phase === "practice" && input.confidence >= 4) target = "reviewing";
+        // Self-rated confidence isn't evidence of mastery: a block only marks the topic as being learnt.
+        // "reviewing"/"confident" come from checked, independent work (Guided Solve, retests).
+        const target: TopicStatus = "learning";
         const set: Partial<typeof topics.$inferInsert> = { lastStudiedAt: stamp };
         if (STATUS_RANK[target] > STATUS_RANK[t.status]) Object.assign(set, { status: target, statusChangedAt: stamp });
         db.update(topics).set(set).where(eq(topics.id, t.id)).run();

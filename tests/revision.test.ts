@@ -156,6 +156,13 @@ describe("Exam Tomorrow workflow", () => {
     expect((await call("POST", `/revision/blocks/${first.id}/complete`, { confidence: 4 })).status).toBe(409);
   });
 
+  it("self-rated confidence never counts as mastery: even 'Could teach it' leaves the topic at learning", async () => {
+    const p = (await newPlan()).data;
+    const practice = p.blocks.find((b) => b.phase === "practice" && b.topicId)!;
+    await call("POST", `/revision/blocks/${practice.id}/complete`, { confidence: 5, minutesSpent: 20 });
+    expect((await call<TopicDetail>("GET", `/topics/${practice.topicId}`)).data.status).toBe("learning");
+  });
+
   it("finishes when nothing is left; deleting the plan keeps the exam", async () => {
     let p = (await newPlan()).data;
     for (let next = p.blocks.find((b) => b.status === "todo"); next; next = p.blocks.find((b) => b.status === "todo"))

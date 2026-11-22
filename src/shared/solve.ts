@@ -21,42 +21,49 @@ export const HINT_INSTRUCTION: Record<HintLevel, string> = {
   4: "FULL SOLUTION (the student asked for it): give the complete, clearly laid-out solution with each step justified and the final answer, then the key idea in one line.",
 };
 
-export const SOLVE_OUTCOMES = ["solved_alone", "solved_with_hints", "solution_shown", "gave_up"] as const;
+export const SOLVE_STATUSES = ["active", "review", "finished", "abandoned"] as const;
+export type SolveStatus = (typeof SOLVE_STATUSES)[number];
+
+/**
+ * Outcomes exist only for attempts with a submitted, checked answer. Leaving, pausing
+ * or closing the app leaves an attempt "active" (shown as paused); discarding it makes
+ * it "abandoned". Neither has an outcome or any effect on mistakes or mastery.
+ */
+export const SOLVE_OUTCOMES = ["correct_alone", "correct_with_hints", "correct_after_solution", "incorrect"] as const;
 export type SolveOutcome = (typeof SOLVE_OUTCOMES)[number];
 export const SOLVE_OUTCOME_LABEL: Record<SolveOutcome, string> = {
-  solved_alone: "Solved on your own",
-  solved_with_hints: "Solved with hints",
-  solution_shown: "Solution shown",
-  gave_up: "Stopped",
+  correct_alone: "Correct on your own",
+  correct_with_hints: "Correct with hints",
+  correct_after_solution: "Correct after seeing the solution",
+  incorrect: "Incorrect",
 };
+
+/** An active attempt untouched for this long is shown as paused (it never expires or counts against you). */
+export const PAUSED_AFTER_MS = 2 * 60 * 60 * 1000;
 
 /** Next hint level to offer: one above the highest used, capped at the full solution. */
 export function nextHintLevel(highestUsed: number): HintLevel {
   return Math.min(4, Math.max(1, highestUsed + 1)) as HintLevel;
 }
 
-/**
- * Outcome of an attempt. `correct` is the student's own judgement after the check
- * (or the tutor's verdict they accepted); the full solution always counts as shown.
- */
+/** Outcome of a checked answer: correctness from verification/review, independence from hints used. */
 export function solveOutcome(a: { highestHint: number; correct: boolean }): SolveOutcome {
-  if (a.highestHint >= 4) return "solution_shown";
-  if (!a.correct) return "gave_up";
-  return a.highestHint === 0 ? "solved_alone" : "solved_with_hints";
+  if (!a.correct) return "incorrect";
+  if (a.highestHint >= 4) return "correct_after_solution";
+  return a.highestHint === 0 ? "correct_alone" : "correct_with_hints";
 }
 
 /**
- * Topic status suggested by an outcome. Only ever moves up (callers compare with the
- * current status), and only an unaided solve counts as "reviewing".
+ * Topic status suggested by an outcome (callers only ever move status up).
+ * Only independent correct work is evidence of more than "learning"; "confident" needs
+ * independent correct solves on two different days (decided by the caller).
  */
-export function statusAfterSolve(outcome: SolveOutcome): "learning" | "reviewing" | null {
-  if (outcome === "solved_alone") return "reviewing";
-  if (outcome === "solved_with_hints" || outcome === "solution_shown") return "learning";
-  return null;
+export function statusAfterSolve(outcome: SolveOutcome): "learning" | "reviewing" {
+  return outcome === "correct_alone" ? "reviewing" : "learning";
 }
 
-/** Whether to suggest a retest of the same idea later (anything short of an unaided solve). */
-export const needsRetest = (outcome: SolveOutcome) => outcome !== "solved_alone";
+/** Whether to retest the idea later (anything short of an independent correct solve). */
+export const needsRetest = (outcome: SolveOutcome) => outcome !== "correct_alone";
 
 /** The student message sent for a hint request (visible in the conversation). */
 export function hintMessage(level: HintLevel, note = ""): string {

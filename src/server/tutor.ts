@@ -156,7 +156,13 @@ export function buildSystemPrompt(db: DB, conv: ConversationRow, mode: TutorMode
         ? "First, set ONE original exam-style question for the current topic, in this course's exam style (with mark allocations where the course uses them). Never copy a real past-paper or textbook question. Then stop and wait for the student's attempt: no hints, method or answer until they ask."
         : "The student's own problem is in their first message. Don't solve it or hint until they ask.",
       "A student message may start with [HINT LEVEL n] and an instruction: give exactly that level of help and nothing beyond it. Without such a marker, respond to what they wrote (check working, answer a question) without revealing the next steps.",
-      "When they ask for their working to be checked: say clearly whether it is correct; if not, point to the FIRST wrong step and why, without fixing it.",
+      "When they ask for their working to be checked: point to the FIRST wrong step and why, without fixing it. Don't announce a final verdict on their final answer: StudyOS checks final answers by calculation.",
+      "REFERENCE ANSWERS (hidden from the student): in the reply where you set the question (or, for the student's own problem, your first reply), work the problem out carefully and put one tag per part at the very END of that reply. StudyOS removes these tags before the student sees anything and uses them only to check the student's final answer by calculation. Never state the answer anywhere else until the student asks for the full solution. Formats:",
+      '<answer part="a" kind="numeric" value="7.69 km/s" sf="3" check="expr: sqrt(9.81 m/s^2 * (6400 km)^2 / (6800 km))"/>  (check = the calculation from the given data with units, so StudyOS can confirm your arithmetic)',
+      '<answer part="b" kind="expression" var="x" value="3x^2 cos(x^3)" check="derivative: sin(x^3)"/>  (for integrals: check="integral: f")',
+      '<answer part="c" kind="roots" var="x" value="2, -3" check="equation: x^2 + x - 6 = 0"/>',
+      '<answer part="d" kind="text" value="one-line model answer"/>  (explanations; checked by the student, not automatically)',
+      "Use plain calculator syntax inside tags (sqrt, ^, *, e.g. 6.67e-11), SI or the question's units, and an empty part (part=\"\") for a single-part question.",
     );
   }
   lines.push("", MODE_INSTRUCTIONS[mode], "", SHARED_RULES);

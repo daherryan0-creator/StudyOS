@@ -21,7 +21,7 @@ import type {
   TopicStatus,
 } from "../../shared/domain";
 import type { BlockStatus, RevisionPhase } from "../../shared/revision";
-import type { SolveOutcome } from "../../shared/solve";
+import type { SolveOutcome, SolveStatus } from "../../shared/solve";
 
 const createdAt = () =>
   text("created_at")
@@ -344,7 +344,9 @@ export const mistakes = sqliteTable(
     nextReviewOn: text("next_review_on"),
     /** Consecutive unaided retest passes (shared/retest.ts); 2 resolves the mistake. */
     streak: integer("streak").notNull().default(0),
-    lastResult: text("last_result").$type<"pass" | "fail">(),
+    lastResult: text("last_result").$type<"pass" | "fail" | "assisted">(),
+    /** Calendar date of the last retest pass: a second pass only counts on a later day. */
+    lastPassOn: text("last_pass_on"),
     createdAt: createdAt(),
   },
   (t) => [index("mistakes_course_idx").on(t.courseId)],
@@ -529,9 +531,21 @@ export const solveAttempts = sqliteTable(
     highestHint: integer("highest_hint").notNull().default(0),
     hints: integer("hints").notNull().default(0),
     checks: integer("checks").notNull().default(0),
-    status: text("status").$type<"active" | "finished">().notNull().default("active"),
+    /** active (in progress or paused) · review (answer checked, needs the student's review) · finished · abandoned (no effect). */
+    status: text("status").$type<SolveStatus>().notNull().default("active"),
     outcome: text("outcome").$type<SolveOutcome>(),
     note: text("note").notNull().default(""),
+    /** JSON ReferenceAnswer[]: the tutor's hidden reference answers (never sent to the browser while active). */
+    referenceAnswers: text("reference_answers").notNull().default("[]"),
+    /** JSON {part: answer}: the student's final answers. */
+    answers: text("answers").notNull().default("{}"),
+    /** JSON {part: answer}: the student's own answer key (book / mark scheme), if given. */
+    answerKey: text("answer_key").notNull().default("{}"),
+    /** JSON PartCheck[]: deterministic verification of each part. */
+    verification: text("verification").notNull().default("[]"),
+    verdict: text("verdict").$type<"correct" | "incorrect" | "review">(),
+    /** How correctness was established: "verified" by calculation/answer key, or "reviewed" by the student. */
+    evidence: text("evidence").$type<"verified" | "reviewed">(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     finishedAt: text("finished_at"),

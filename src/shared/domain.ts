@@ -547,8 +547,13 @@ export const solveStartSchema = z
   })
   .refine((v) => v.source === "generated" || v.problem.length > 0, { message: "Type or paste the problem", path: ["problem"] })
   .refine((v) => v.source === "own" || v.chapterId || v.topicId, { message: "Choose a chapter or topic for the question", path: ["topicId"] });
-export const solveFinishSchema = z.object({
-  /** The student's honest verdict: did they reach a correct answer? */
-  correct: z.boolean(),
+const partMap = z.record(z.string().max(12), z.string().max(2000));
+/** Submit final answers for checking (by calculation, against the hidden reference or the student's answer key). */
+export const solveSubmitSchema = z.object({
+  answers: partMap.refine((m) => Object.values(m).some((v) => v.trim()), { message: "Enter your final answer" }),
+  /** Optional answer key from the book / mark scheme: trusted over the tutor's reference. */
+  answerKey: partMap.default({}),
   note: z.string().trim().max(1000).default(""),
 });
+/** The student's decision on an answer flagged for review (after checking the working / mark scheme). */
+export const solveReviewSchema = z.object({ correct: z.boolean(), note: z.string().trim().max(1000).default("") });

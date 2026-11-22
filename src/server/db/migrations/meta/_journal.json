@@ -85,6 +85,13 @@
       "when": 1795341302342,
       "tag": "0011_careless_thena",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1795343277601,
+      "tag": "0012_curly_juggernaut",
+      "breakpoints": true
     }
   ]
 }

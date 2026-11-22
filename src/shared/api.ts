@@ -383,7 +383,9 @@ export interface Mistake {
   status: MistakeStatus;
   /** Consecutive unaided retest passes; two resolve the mistake. */
   streak: number;
-  lastResult: "pass" | "fail" | null;
+  /** pass: correct on your own · fail: incorrect · assisted: correct with help. */
+  lastResult: "pass" | "fail" | "assisted" | null;
+  lastPassOn: string | null;
   /** Retest in progress (an unfinished Guided Solve attempt), if any. */
   activeRetest: { attemptId: number; conversationId: number | null } | null;
   occurrences: number;
@@ -527,9 +529,19 @@ export interface SolveAttempt {
   highestHint: number;
   hints: number;
   checks: number;
-  status: "active" | "finished";
+  status: import("./solve").SolveStatus;
   outcome: import("./solve").SolveOutcome | null;
   note: string;
+  /** Parts the tutor recorded hidden reference answers for (values hidden until the answer is checked). */
+  expectedParts: string[];
+  /** The student's submitted answers by part. */
+  answers: Record<string, string>;
+  /** Per-part checks (after submitting). */
+  verification: AnswerCheck[];
+  verdict: "correct" | "incorrect" | "review" | null;
+  evidence: "verified" | "reviewed" | null;
+  /** Reference answers, shown only once the answer has been checked. */
+  references: { part: string; value: string; source: "tutor" | "student"; checked: boolean }[];
   createdAt: string;
   updatedAt: string;
   finishedAt: string | null;
@@ -549,9 +561,16 @@ export interface RetestStart {
   draft: string;
 }
 
+export interface AnswerCheck {
+  part: string;
+  verdict: "correct" | "incorrect" | "review";
+  reasons: string[];
+  referenceChecked: boolean;
+}
+
 export interface SolveFinish extends SolveAttempt {
-  /** Result when this attempt was a mistake retest. */
-  retest: { passed: boolean; resolved: boolean; nextReviewOn: string } | null;
+  /** Result when this attempt was a mistake retest (null while under review or not a retest). */
+  retest: { result: "pass" | "fail" | "assisted"; resolved: boolean; sameDay: boolean; nextReviewOn: string } | null;
   /** Notebook entry created or updated because the solve wasn't unaided. */
   loggedMistakeId: number | null;
 }
