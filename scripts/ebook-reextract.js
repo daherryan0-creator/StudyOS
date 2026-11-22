@@ -56,9 +56,33 @@
       x = found;
       xs.push(x);
     }
-    if (xs.length < span) return false;
+    if (xs.length < span) return 0;
+    // A root sign's long stroke leans steadily (≈0.2–0.5 px left per px down). Arrow barbs and bond
+    // lines are much steeper; in between we can't tell, so the page is flagged instead of guessing.
     const body = xs.slice(2);
-    return body[0] - body[body.length - 1] >= 0.2 * (body.length - 1);
+    const lean = (body[0] - body[body.length - 1]) / Math.max(1, body.length - 1);
+    return lean >= 0.15 && lean <= 0.55 ? 1 : lean > 0.55 && lean <= 0.8 ? 0.5 : 0;
+  }
+
+  /**
+   * The page image holds only drawn graphics (text is in the text layer), so a fraction bar has clean
+   * ends. Returns "arrow" (diagonal strokes: arrowhead/barb), "grid" (a vertical line crossing: table)
+   * or null (clean: may be a fraction bar).
+   */
+  function strokedEnds({ dark, W, H }, r, reach) {
+    let kind = null;
+    for (const [xa, xb] of [[r.x0 - 2, r.x0 + reach], [r.x1 - reach, r.x1 + 2]]) {
+      const xs = [];
+      for (let y = r.y - reach; y <= r.y + reach; y++) {
+        if (Math.abs(y - r.y) <= 2 || y < 0 || y >= H) continue;
+        for (let x = Math.max(0, xa); x < Math.min(W, xb); x++) if (dark[y * W + x]) xs.push(x);
+      }
+      if (xs.length < reach) continue;
+      // Strokes in one column: a table/grid line crossing. Spread across columns: an arrowhead or barb.
+      if (Math.max(...xs) - Math.min(...xs) > 3) return "arrow";
+      kind = "grid";
+    }
+    return kind;
   }
 
   /** Join a small group of items (a numerator, a radicand) into one line, keeping powers and subscripts. */
@@ -88,7 +112,7 @@
       const tt = t.replace(/[-]/g, (c) => `⟦${font}:${c.codePointAt(0).toString(16).toUpperCase()}⟧`);
       items.push({ t: tt, x: r.left, w: r.width, h: r.height, cy: r.top + r.height / 2, top: r.top, bottom: r.bottom });
     }
-    const issues = { overlines: 0, inlineSigns: 0, rootIndexes: 0 };
+    const issues = { overlines: 0, inlineSigns: 0, rootIndexes: 0, ambiguousStrokes: 0 };
     // Root-like strokes with no text beneath (diagram lines, cover art) drop nothing from the text: counted only.
     const stats = { fractions: 0, roots: 0, rootLikeWithoutText: 0 };
     if (!items.length) return { text: "", issues, stats };
@@ -104,7 +128,8 @@
       for (const r of rules(m, Math.max(6, Math.round((0.6 * H) / sx)))) {
         const y = ir.top + r.y * sy, x0 = ir.left + r.x0 * sx, x1 = ir.left + r.x1 * sx;
         if (x1 - x0 > 25 * H) continue;
-        marks.push({ y, x0, x1, root: hook(m, r, Math.max(6, Math.round((0.5 * H) / sy))) });
+        const h = hook(m, r, Math.max(6, Math.round((0.5 * H) / sy)));
+        marks.push({ y, x0, x1, root: h === 1, rootLike: h === 0.5, ends: h ? null : strokedEnds(m, r, Math.max(4, Math.round((0.4 * H) / sy))) });
       }
     }
     marks.sort((a, b) => a.x1 - a.x0 - (b.x1 - b.x0));
@@ -124,9 +149,19 @@
         stats.roots++;
         continue;
       }
+      if (mk.rootLike) {
+        if (live.some((i) => inside(i, x0, x1) && i.cy > y && i.cy < y + 1.5 * H)) issues.ambiguousStrokes++;
+        continue;
+      }
       const num = live.filter((i) => inside(i, x0, x1) && i.cy < y && i.cy > y - 1.5 * H && i.bottom <= y + 0.3 * H);
       const den = live.filter((i) => inside(i, x0, x1) && i.cy > y && i.cy < y + 1.5 * H && i.top >= y - 0.3 * H);
       const sameRow = live.filter((i) => i.top < y && i.bottom > y && (Math.abs(i.x + i.w - x0) < H || Math.abs(i.x - x1) < H));
+      if (mk.ends === "grid") continue; // a table line: nothing missing from the text
+      if (mk.ends === "arrow") {
+        // A drawn arrow, not a fraction: with text beside or around it, a sign is missing from the text.
+        if (sameRow.length >= 1 || (num.length && den.length)) issues.inlineSigns++;
+        continue;
+      }
       if (num.length && den.length) {
         live = live.filter((i) => !num.includes(i) && !den.includes(i));
         live.push({ t: `(${joinGroup(num, H)})/(${joinGroup(den, H)})`, x: x0, w: x1 - x0, h: H, cy: y, top: y - H / 2, bottom: y + H / 2, synthetic: true });
