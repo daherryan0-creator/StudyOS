@@ -162,7 +162,7 @@ describe("e-book capture", () => {
       format: "studyos-ebook-capture-2", ebookId: "21-02024-25", version: "3", title: "Calculus II (Textbook)", subject: "Mathematics", courseId: 1,
       pages: [
         { seq: 1, label: "150", section: "Textbook · Chapter 4", text: "Integration by substitution: ⟦f45:E001⟧ f(g(x)) g′(x) dx", confidence: 1, stacked: 0, html: '<div><img src="https://cdn.example/x/images/bg001.jpg"><span>Integration</span><script>alert(1)</script></div>' },
-        { seq: 2, label: "151", section: "Textbook · Chapter 4", text: "Substitution with an unknown sign ⟦f45:E00F⟧ here", confidence: 1, stacked: 0 },
+        { seq: 2, label: "151", section: "Textbook · Chapter 4", text: "Substitution with an unknown sign ⟦f45:E00F⟧ here", confidence: 1, stacked: 0, html: '<img src="images/bg002_00.jpg"><span>x</span>' },
       ],
     };
     const r = await call<{ documentId: number; flaggedPages: { label: string }[] }>("POST", "/ebooks/import", file);
@@ -177,6 +177,8 @@ describe("e-book capture", () => {
     expect(view.headers.get("content-security-policy")).toMatch(/script-src 'none'/);
     expect(html).not.toMatch(/<script/);
     expect(html).toContain(`/api/ebooks/${r.data.documentId}/pages/1/image`);
+    // The viewer's own pages use a relative image path.
+    expect(await (await app.request(`/api/ebooks/${r.data.documentId}/pages/2/view`)).text()).toContain(`src="/api/ebooks/${r.data.documentId}/pages/2/image"`);
   });
 
   it("finds skipped and doubled printed pages inside a run, but not between runs", () => {

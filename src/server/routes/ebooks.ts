@@ -52,6 +52,8 @@ const pageSchema = z.object({
   imageBase64: z.string().max(6_000_000).optional(),
   /** Original page HTML (text spans over the background), for viewing the page exactly as published. */
   html: z.string().max(3_000_000).optional(),
+  /** The page's own <style> (text scale and image positions); without it the original layout is wrong. */
+  style: z.string().max(200_000).optional(),
   /** Rows of stacked maths (fractions, limits) that couldn't be rebuilt into one line. */
   stacked: z.number().int().min(0).max(10_000).optional(),
   fractions: z.number().int().min(0).max(10_000).optional(),
@@ -108,7 +110,11 @@ export function registerEbookRoutes(app: Hono, ctx: RouteContext) {
       .run();
     mkdirSync(join(dataDir, "ebooks", String(documentId)), { recursive: true });
     if (p.imageBase64) writeFileSync(pageImagePath(dataDir, documentId, p.seq), Buffer.from(p.imageBase64, "base64"));
-    if (p.html) writeFileSync(join(dataDir, "ebooks", String(documentId), `${p.seq}.html`), p.html);
+    if (p.html) {
+      // Keep the page's own layout rules with its markup (a style block can't close itself early).
+      const style = p.style ? `<style>${p.style.replace(/<\/?style/gi, "")}</style>` : "";
+      writeFileSync(join(dataDir, "ebooks", String(documentId), `${p.seq}.html`), style + p.html);
+    }
   }
   /** Find or create the one document for an e-book (ID + version). */
   function bookDocument(b: { ebookId: string; version: string; title: string; courseId: number }) {
@@ -236,7 +242,7 @@ export function registerEbookRoutes(app: Hono, ctx: RouteContext) {
     const assets = `/api/ebooks/assets/${encodeURIComponent(d.ebookKey)}`;
     const body = readFileSync(path, "utf8")
       .replace(/<script[\s\S]*?<\/script>/gi, "")
-      .replace(/src="[^"]*\/images\/[^"]*"/g, `src="/api/ebooks/${d.id}/pages/${seq}/image"`);
+      .replace(/src="(?:[^"]*\/)?images\/[^"]*"/g, `src="/api/ebooks/${d.id}/pages/${seq}/image"`);
     c.header("Content-Security-Policy", "default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'");
     return c.html(`<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${assets}/FontSrc.css"><link rel="stylesheet" href="${assets}/Styles.css"><style>body{margin:0;background:#fff}</style></head><body>${body}</body></html>`);
   });
