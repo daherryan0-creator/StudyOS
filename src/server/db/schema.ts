@@ -335,13 +335,16 @@ export const mistakes = sqliteTable(
     conversationId: integer("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
     summary: text("summary").notNull(),
     detail: text("detail").notNull().default(""),
-    origin: text("origin").$type<"manual" | "tutor">().notNull().default("manual"),
+    origin: text("origin").$type<"manual" | "tutor" | "solve">().notNull().default("manual"),
     status: text("status").$type<MistakeStatus>().notNull().default("open"),
     occurrences: integer("occurrences").notNull().default(1),
     reviewCount: integer("review_count").notNull().default(0),
     lastReviewedAt: text("last_reviewed_at"),
     /** Calendar date YYYY-MM-DD when it is next due for review. */
     nextReviewOn: text("next_review_on"),
+    /** Consecutive unaided retest passes (shared/retest.ts); 2 resolves the mistake. */
+    streak: integer("streak").notNull().default(0),
+    lastResult: text("last_result").$type<"pass" | "fail">(),
     createdAt: createdAt(),
   },
   (t) => [index("mistakes_course_idx").on(t.courseId)],
@@ -517,6 +520,8 @@ export const solveAttempts = sqliteTable(
     chapterId: integer("chapter_id").references(() => chapters.id, { onDelete: "set null" }),
     topicId: integer("topic_id").references(() => topics.id, { onDelete: "set null" }),
     conversationId: integer("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+    /** Set when this attempt is a targeted retest of a mistake. */
+    mistakeId: integer("mistake_id").references(() => mistakes.id, { onDelete: "set null" }),
     /** "own": the student's problem (text is kept); "generated": an original question the tutor sets. */
     source: text("source").$type<"own" | "generated">().notNull(),
     problem: text("problem").notNull().default(""),

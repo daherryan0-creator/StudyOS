@@ -8,11 +8,14 @@ import { and, desc, eq, type SQL } from "drizzle-orm";
 import type { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { SolveAttempt, SolveStart } from "../../shared/api";
-import { solveFinishSchema, solveStartSchema, type TopicStatus } from "../../shared/domain";
+import { addDays, solveFinishSchema, solveStartSchema, type TopicStatus } from "../../shared/domain";
 import { SOLVE_OUTCOME_LABEL, problemMessage, solveOutcome, statusAfterSolve } from "../../shared/solve";
 import type { DB } from "../db/client";
-import { chapters, conversations, courses, solveAttempts, topics } from "../db/schema";
+import { chapters, conversations, courses, mistakes, solveAttempts, topics } from "../db/schema";
+import { applyRetest, mistakeFromSolve, retestPassed } from "../../shared/retest";
+import { mistakeKey } from "../tutor";
 import { body, idParam, notFound, type RouteContext } from "../http";
+import type { SolveFinish } from "../../shared/api";
 import { courseRef, logActivity } from "../services";
 import { placeIn } from "./notes";
 
@@ -35,6 +38,7 @@ export function solveRows(db: DB, where?: SQL, limit = 100): SolveAttempt[] {
       chapter: ch ? { id: ch.id, title: ch.title } : null,
       topic: t ? { id: t.id, title: t.title } : null,
       conversationId: a.conversationId,
+      mistakeId: a.mistakeId,
       source: a.source,
       problem: a.problem,
       highestHint: a.highestHint,
@@ -136,9 +140,67 @@ export function registerSolveRoutes(app: Hono, ctx: RouteContext) {
     logActivity(db, "session_logged", {
       courseId: a.courseId,
       topicId: a.topicId,
-      data: { source: "guided_solve", outcome: SOLVE_OUTCOME_LABEL[outcome], hints: a.hints },
+      data: { source: a.mistakeId ? "retest" : "guided_solve", outcome: SOLVE_OUTCOME_LABEL[outcome], hints: a.hints },
     });
-    return c.json(one(id));
+
+    let retest: SolveFinish["retest"] = null;
+    let loggedMistakeId: number | null = null;
+    const m = a.mistakeId ? db.select().from(mistakes).where(eq(mistakes.id, a.mistakeId)).get() : undefined;
+    if (m) {
+      // A targeted retest: only an unaided solve counts as a pass.
+      const passed = retestPassed(outcome);
+      const r = applyRetest(m, passed, ctx.today());
+      db.update(mistakes)
+        .set({
+          reviewCount: r.reviewCount,
+          streak: r.streak,
+          lastResult: r.lastResult,
+          lastReviewedAt: stamp,
+          nextReviewOn: r.nextReviewOn,
+          ...(r.resolve ? { status: "resolved" as const } : {}),
+          ...(passed ? {} : { occurrences: m.occurrences + 1 }),
+        })
+        .where(eq(mistakes.id, m.id))
+        .run();
+      retest = { passed, resolved: r.resolve, nextReviewOn: r.nextReviewOn };
+    } else {
+      // A guided solve that wasn't unaided becomes something to retest (merged with a matching open entry).
+      const subject =
+        (a.topicId && db.select({ t: topics.title }).from(topics).where(eq(topics.id, a.topicId)).get()?.t) || "";
+      const entry = mistakeFromSolve({ outcome, note: input.note, problem: a.problem, subject });
+      if (entry) {
+        const key = mistakeKey(entry.summary);
+        const same = db
+          .select()
+          .from(mistakes)
+          .where(and(eq(mistakes.courseId, a.courseId), eq(mistakes.status, "open")))
+          .all()
+          .find((x) => mistakeKey(x.summary) === key);
+        if (same) {
+          db.update(mistakes).set({ occurrences: same.occurrences + 1, streak: 0 }).where(eq(mistakes.id, same.id)).run();
+          loggedMistakeId = same.id;
+        } else {
+          const [row] = db
+            .insert(mistakes)
+            .values({
+              courseId: a.courseId,
+              topicId: a.topicId,
+              conversationId: a.conversationId,
+              summary: entry.summary,
+              detail: entry.detail,
+              origin: "solve",
+              nextReviewOn: addDays(ctx.today(), 1),
+              createdAt: stamp,
+            })
+            .returning({ id: mistakes.id })
+            .all();
+          loggedMistakeId = row!.id;
+          logActivity(db, "mistake_logged", { courseId: a.courseId, data: { summary: entry.summary } });
+        }
+      }
+    }
+    const out: SolveFinish = { ...one(id), retest, loggedMistakeId };
+    return c.json(out);
   });
 
   /** Deletes the attempt record only; the conversation stays in the tutor history. */

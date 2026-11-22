@@ -1,9 +1,11 @@
-import { Check, MessageSquareText, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Check, Plus, RotateCcw, Target, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { CURRICULA, CURRICULUM_LABEL } from "@shared/domain";
 import { ErrorState, Loading, Modal, errorMessage, useToast } from "../components/ui";
-import { useCourses, useCreateMistake, useDeleteMistake, useMistakes, useUpdateMistake } from "../lib/api";
+import { useCourses, useCreateMistake, useDeleteMistake, useMistakes, useStartRetest, useUpdateMistake } from "../lib/api";
+import type { Mistake } from "@shared/api";
+import { PASSES_TO_RESOLVE } from "@shared/retest";
 import { formatDate, relativeTime } from "../lib/format";
 
 export function MistakesPage() {
@@ -17,6 +19,13 @@ export function MistakesPage() {
   const toast = useToast();
   const [adding, setAdding] = useState(false);
   const due = data?.filter((m) => m.due) ?? [];
+  const retest = useStartRetest();
+  const startRetest = (m: Mistake) =>
+    retest.mutate(m.id, {
+      onSuccess: (r) =>
+        navigate(`/tutor/${r.conversationId}${m.activeRetest ? "" : `?draft=${encodeURIComponent(r.draft)}`}`),
+      onError: (e) => toast(errorMessage(e), "error"),
+    });
 
   return (
     <div className="page narrow">
@@ -25,13 +34,21 @@ export function MistakesPage() {
           <span className="eyebrow">Mistake notebook</span>
           <h1>{due.length ? `${due.length} due for review` : "Recurring misunderstandings"}</h1>
           <p className="lede">
-            The tutor adds a mistake when your own work shows a specific misconception; you can add your own too.
-            Each one comes back after 1, 3, 7, 14 and 30 days until you mark it resolved.
+            Mistakes come from the tutor, from guided solves you didn't finish on your own, or from you. Retest one to
+            get a fresh question aimed at it: solve it with no hints to pass. {PASSES_TO_RESOLVE} passes in a row resolve it;
+            anything less brings it back tomorrow.
           </p>
         </div>
-        <button className="btn primary" onClick={() => setAdding(true)}>
-          <Plus size={15} /> Add mistake
-        </button>
+        <div className="btn-row">
+          <button className="btn" onClick={() => setAdding(true)}>
+            <Plus size={15} /> Add mistake
+          </button>
+          {due.length > 0 && (
+            <button className="btn primary" onClick={() => startRetest(due[0]!)} disabled={retest.isPending}>
+              <Target size={15} /> Retest next due
+            </button>
+          )}
+        </div>
       </header>
 
       <div className="btn-row" style={{ marginBottom: 18 }}>
@@ -66,7 +83,7 @@ export function MistakesPage() {
       ) : !data?.length ? (
         <div className="empty">
           <strong>{status === "open" ? "No open mistakes." : "Nothing here."}</strong>
-          <span>Use Guided Solve or Exam Practice in the tutor; misconceptions it spots in your work will appear here.</span>
+          <span>Guided solves you don't finish on your own, and misconceptions the tutor spots in your work, appear here.</span>
         </div>
       ) : (
         <div className="list">
@@ -87,7 +104,9 @@ export function MistakesPage() {
                     </>
                   )}
                   {m.occurrences > 1 && ` · seen ${m.occurrences}×`}
-                  {` · ${m.origin === "tutor" ? "spotted by tutor" : "added by you"} ${relativeTime(m.createdAt)}`}
+                  {` · ${m.origin === "tutor" ? "spotted by tutor" : m.origin === "solve" ? "from a guided solve" : "added by you"} ${relativeTime(m.createdAt)}`}
+                  {m.status === "open" && m.streak > 0 && ` · passed ${m.streak} of ${PASSES_TO_RESOLVE}`}
+                  {m.lastResult === "fail" && m.status === "open" && " · last retest not passed"}
                   {m.status === "open" && m.nextReviewOn && !m.due && ` · next review ${formatDate(m.nextReviewOn, { day: "numeric", month: "short" })}`}
                 </div>
               </div>
@@ -98,14 +117,15 @@ export function MistakesPage() {
                   <>
                     <button
                       className="btn ghost small"
-                      title="Start a Review My Mistakes session for this course"
-                      onClick={() => navigate(`/tutor/new?courseId=${m.course.id}&mode=review${m.topic ? `&topicId=${m.topic.id}` : ""}`)}
+                      title="A fresh question aimed at this mistake. Solve it with no hints to pass."
+                      onClick={() => startRetest(m)}
+                      disabled={retest.isPending}
                     >
-                      <MessageSquareText size={13} /> Practise
+                      <Target size={13} /> {m.activeRetest ? "Continue retest" : "Retest"}
                     </button>
                     <button
                       className="btn ghost small"
-                      title="I reviewed it and got it right: schedule the next review later"
+                      title="Mark a review done without a retest: schedule the next review later"
                       onClick={() => update.mutate({ id: m.id, reviewed: true }, { onSuccess: () => toast("Review logged, next one scheduled") })}
                     >
                       <Check size={13} /> Reviewed

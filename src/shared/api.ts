@@ -379,8 +379,13 @@ export interface Mistake {
   conversationId: number | null;
   summary: string;
   detail: string;
-  origin: "manual" | "tutor";
+  origin: "manual" | "tutor" | "solve";
   status: MistakeStatus;
+  /** Consecutive unaided retest passes; two resolve the mistake. */
+  streak: number;
+  lastResult: "pass" | "fail" | null;
+  /** Retest in progress (an unfinished Guided Solve attempt), if any. */
+  activeRetest: { attemptId: number; conversationId: number | null } | null;
   occurrences: number;
   reviewCount: number;
   lastReviewedAt: string | null;
@@ -515,6 +520,8 @@ export interface SolveAttempt {
   chapter: { id: number; title: string } | null;
   topic: { id: number; title: string } | null;
   conversationId: number | null;
+  /** Set when this attempt is a retest of a mistake. */
+  mistakeId: number | null;
   source: "own" | "generated";
   problem: string;
   highestHint: number;
@@ -533,4 +540,18 @@ export interface SolveStart {
   conversationId: number;
   /** Suggested first message (not sent). */
   draft: string;
+}
+
+export interface RetestStart {
+  attemptId: number;
+  conversationId: number;
+  /** Suggested first message (not sent). */
+  draft: string;
+}
+
+export interface SolveFinish extends SolveAttempt {
+  /** Result when this attempt was a mistake retest. */
+  retest: { passed: boolean; resolved: boolean; nextReviewOn: string } | null;
+  /** Notebook entry created or updated because the solve wasn't unaided. */
+  loggedMistakeId: number | null;
 }

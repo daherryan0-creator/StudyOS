@@ -40,7 +40,9 @@ import type {
   RevisionNote,
   RevisionNoteSummary,
   SolveAttempt,
+  SolveFinish,
   SolveStart,
+  RetestStart,
 } from "@shared/api";
 import type { z } from "zod";
 import type {
@@ -546,5 +548,7 @@ export const useSolveForConversation = (conversationId: number) =>
 /** Opens a Guided Solve conversation; sends nothing to the AI. */
 export const useStartSolve = () => useApiMutation((v: In<typeof solveStartSchema>) => api.post<SolveStart>("/solve", v));
 export const useFinishSolve = () =>
-  useApiMutation(({ id, ...v }: { id: number; correct: boolean; note?: string }) => api.post<SolveAttempt>(`/solve/${id}/finish`, v));
+  useApiMutation(({ id, ...v }: { id: number; correct: boolean; note?: string }) => api.post<SolveFinish>(`/solve/${id}/finish`, v));
+/** Opens (or reuses) a targeted retest conversation for a mistake; sends nothing. */
+export const useStartRetest = () => useApiMutation((mistakeId: number) => api.post<RetestStart>(`/mistakes/${mistakeId}/retest`));
 export const useDeleteSolve = () => useApiMutation((id: number) => api.del(`/solve/${id}`));

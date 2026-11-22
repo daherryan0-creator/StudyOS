@@ -11,6 +11,7 @@ import type { SolveAttempt } from "@shared/api";
 import { HINT_LABEL, SOLVE_OUTCOME_LABEL, nextHintLevel, type HintLevel } from "@shared/solve";
 import { Modal, errorMessage, useToast } from "./ui";
 import { useFinishSolve } from "../lib/api";
+import { formatDate } from "../lib/format";
 
 export function SolvePanel({
   attempt,
@@ -89,7 +90,17 @@ function FinishDialog({ attempt, onClose }: { attempt: SolveAttempt; onClose: ()
       { id: attempt.id, correct, note },
       {
         onSuccess: (a) => {
-          toast(a.outcome ? SOLVE_OUTCOME_LABEL[a.outcome] : "Finished");
+          const label = a.outcome ? SOLVE_OUTCOME_LABEL[a.outcome] : "Finished";
+          if (a.retest)
+            toast(
+              a.retest.resolved
+                ? `${label}. Retest passed twice in a row: mistake resolved`
+                : a.retest.passed
+                  ? `${label}. Retest passed: next one ${formatDate(a.retest.nextReviewOn, { day: "numeric", month: "short" })}`
+                  : `${label}. Not a pass yet: it comes back tomorrow`,
+            );
+          else if (a.loggedMistakeId) toast(`${label}. Added to your mistake notebook for a retest tomorrow`);
+          else toast(label);
           onClose();
         },
         onError: (e) => toast(errorMessage(e), "error"),
@@ -102,8 +113,10 @@ function FinishDialog({ attempt, onClose }: { attempt: SolveAttempt; onClose: ()
       title="How did it go?"
       description={
         attempt.highestHint >= 4
-          ? "You saw the full solution, so this is recorded as “Solution shown”. Retry a similar question later."
-          : "Be honest: it decides whether this topic needs another go."
+          ? "You saw the full solution, so this is recorded as “Solution shown” and comes back as a retest."
+          : attempt.mistakeId
+            ? "This is a retest: only a correct answer with no hints counts as a pass. Two passes in a row resolve the mistake."
+            : "Be honest: anything short of solving it on your own goes into your mistake notebook for a retest."
       }
       footer={
         <>

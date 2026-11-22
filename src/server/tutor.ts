@@ -149,6 +149,9 @@ export function buildSystemPrompt(db: DB, conv: ConversationRow, mode: TutorMode
     lines.push(
       "",
       "GUIDED SOLVE SESSION: the student is working through ONE problem on their own and asks for help in steps.",
+      attempt.mistakeId
+        ? `This is a RETEST of a recorded misconception: "${db.select({ s: mistakes.summary }).from(mistakes).where(eq(mistakes.id, attempt.mistakeId)).get()?.s ?? "(deleted)"}". Set ONE original exam-style question that would expose it if the student still has it, without naming or hinting at the misconception.`
+        : "",
       attempt.source === "generated"
         ? "First, set ONE original exam-style question for the current topic, in this course's exam style (with mark allocations where the course uses them). Never copy a real past-paper or textbook question. Then stop and wait for the student's attempt: no hints, method or answer until they ask."
         : "The student's own problem is in their first message. Don't solve it or hint until they ask.",
