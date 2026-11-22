@@ -99,6 +99,7 @@ describe("e-book capture", () => {
     expect(stats.pages).toBe(6);
     expect(stats.missingSeqs).toEqual([6]);
     expect(stats.emptyPages).toEqual([7]);
+    expect((db.$client.prepare("select text_status as s from documents where id = ?").get(id) as { s: string }).s).toBe("extracted");
     expect(stats.sections.map((s) => s.section)).toContain("Textbook · Chapter 2");
     expect((await call("GET", `/ebooks/${id}/stats`)).status).toBe(200);
     expect((await app.request(`/api/ebooks/${id}/pages/2/image`)).status).toBe(200);

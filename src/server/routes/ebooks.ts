@@ -131,6 +131,9 @@ export function registerEbookRoutes(app: Hono, ctx: RouteContext) {
     db.update(documents).set({ pageCount: stats.pages, textStatus: "extracted", textError: "" }).where(eq(documents.id, documentId)).run();
     reindexDocument(db, documentId);
     refreshTextStatus(db, documentId);
+    // Books have blank pages (end of chapters): only call it unreadable if most pages have no text.
+    if (stats.pages && stats.emptyPages.length < stats.pages / 2)
+      db.update(documents).set({ textStatus: "extracted" }).where(eq(documents.id, documentId)).run();
     return stats;
   }
 
