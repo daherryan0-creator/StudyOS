@@ -15,7 +15,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -93,9 +93,11 @@ export function registerEbookRoutes(app: Hono, ctx: RouteContext) {
   function storePage(documentId: number, p: Omit<z.infer<typeof pageSchema>, "token" | "documentId">, ebookKey = "") {
     const decoded = decodeGlyphTokens(p.text, glyphMap(dataDir, ebookKey));
     // Confidence: any symbol we can't identify → keep out of AI answers; many unrebuilt stacked rows → maths flattened.
-    const confidence = decoded.hadTokens || p.stacked !== undefined
+    let confidence = decoded.hadTokens || p.stacked !== undefined
       ? decoded.unresolved > 0 ? 0.3 : (p.stacked ?? 0) > 3 ? 0.5 : 0.95
       : p.confidence;
+    const issues = notationIssues(readAudit(dataDir, documentId)[String(p.seq)], decoded.text);
+    if (issues.length) confidence = Math.min(confidence ?? 1, 0.5);
     const values = {
       text: decoded.text,
       origin: "ebook" as const,
@@ -227,6 +229,36 @@ export function registerEbookRoutes(app: Hono, ctx: RouteContext) {
     return c.json({ documentId: d.id, ...finish(d.id) });
   });
 
+  /**
+   * Notation drawn only in the page image (root signs, bars over symbols, drawn minus signs, fraction
+   * bars), measured in the original-page view by scripts/ebook-image-audit.js. Pages where it isn't
+   * reflected in the extracted text are capped below the AI threshold. Kept with the book, so a
+   * re-import applies it again. Only ever lowers confidence.
+   */
+  app.post("/ebooks/:id/audit", async (c) => {
+    const origin = c.req.header("origin");
+    if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin))
+      throw new HTTPException(403, { message: "Audits can only be saved from this Mac" });
+    const d = ebookDoc(idParam(c.req.param("id")));
+    const input = await body(c.req, z.object({ pages: z.record(z.string().regex(/^\d+$/), auditEntrySchema) }));
+    const audit = { ...readAudit(dataDir, d.id), ...input.pages };
+    mkdirSync(join(dataDir, "ebooks", String(d.id)), { recursive: true });
+    writeFileSync(join(dataDir, "ebooks", String(d.id), "audit.json"), JSON.stringify(audit));
+    const flagged: { seq: number; label: string; issues: string[] }[] = [];
+    for (const row of db
+      .select({ seq: documentPages.page, label: documentPages.label, text: documentPages.text, confidence: documentPages.confidence })
+      .from(documentPages)
+      .where(eq(documentPages.documentId, d.id))
+      .all()) {
+      const issues = notationIssues(audit[String(row.seq)], row.text);
+      if (!issues.length) continue;
+      flagged.push({ seq: row.seq, label: row.label, issues });
+      if ((row.confidence ?? 1) > 0.5)
+        db.update(documentPages).set({ confidence: 0.5 }).where(and(eq(documentPages.documentId, d.id), eq(documentPages.page, row.seq))).run();
+    }
+    return c.json({ audited: Object.keys(input.pages).length, flagged });
+  });
+
   /** Completeness report for an e-book document. */
   app.get("/ebooks/:id/stats", (c) => c.json(ebookStats(db, ebookDoc(idParam(c.req.param("id"))).id)));
 
@@ -271,6 +303,35 @@ export function registerEbookRoutes(app: Hono, ctx: RouteContext) {
     c.header("Cache-Control", "private, max-age=3600");
     return c.body(readFileSync(path));
   });
+}
+
+const auditEntrySchema = z.object({
+  radicals: z.number().int().min(0),
+  overlines: z.number().int().min(0),
+  inlineRules: z.number().int().min(0),
+  fractionBars: z.number().int().min(0),
+});
+type AuditEntry = z.infer<typeof auditEntrySchema>;
+
+export function readAudit(dataDir: string, documentId: number): Record<string, AuditEntry> {
+  const path = join(dataDir, "ebooks", String(documentId), "audit.json");
+  try {
+    return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, AuditEntry>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** What the page image shows that the extracted text doesn't (empty = nothing missing). */
+export function notationIssues(a: AuditEntry | undefined, text: string): string[] {
+  if (!a) return [];
+  const out: string[] = [];
+  if (a.radicals && !text.includes("√")) out.push(`${a.radicals} root sign(s) drawn in the page image`);
+  if (a.overlines) out.push(`${a.overlines} bar(s) over symbols drawn in the page image`);
+  if (a.inlineRules) out.push(`${a.inlineRules} sign(s) or dash(es) drawn in the page image`);
+  const rebuilt = (text.match(/\)\/\(/g) || []).length;
+  if (a.fractionBars > rebuilt) out.push(`${a.fractionBars - rebuilt} fraction bar(s) not matched by a rebuilt fraction`);
+  return out;
 }
 
 export interface EbookStats {

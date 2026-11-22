@@ -7,7 +7,7 @@ import { createApp } from "../src/server/app";
 import { openDatabase } from "../src/server/db/client";
 import { seedIfEmpty } from "../src/server/db/seed";
 import { formatSourcesBlock, retrieveSources } from "../src/server/tutor";
-import { decodeGlyphTokens, labelContinuity } from "../src/server/routes/ebooks";
+import { decodeGlyphTokens, labelContinuity, notationIssues } from "../src/server/routes/ebooks";
 
 const SABIS = "https://master-cms.sabis.net";
 const dirs: string[] = [];
@@ -190,5 +190,25 @@ describe("e-book capture", () => {
     const id = await capture(data.token);
     const pages = (await call<{ page: number; label: string; section: string }[]>("GET", `/documents/${id}/pages`)).data;
     expect(pages[1]).toMatchObject({ page: 2, label: "1", section: "Textbook · Chapter 1" });
+  });
+
+  it("keeps pages whose image shows notation the text lacks (roots, bars, drawn signs) out of AI answers", async () => {
+    const zero = { radicals: 0, overlines: 0, inlineRules: 0, fractionBars: 0 };
+    expect(notationIssues({ ...zero, fractionBars: 1 }, "x = (a)/(b)")).toEqual([]);
+    expect(notationIssues({ ...zero, radicals: 1 }, "x = 2")).toHaveLength(1);
+    expect(notationIssues({ ...zero, fractionBars: 2 }, "x = (a)/(b)")).toHaveLength(1);
+
+    const { data } = await call<{ token: string }>("POST", "/ebooks/session");
+    const id = await capture(data.token);
+    db.$client.prepare("update document_pages set confidence = 0.95 where document_id = ?").run(id);
+    expect((await call("POST", `/ebooks/${id}/audit`, { pages: { "3": { ...zero, radicals: 1 } } }, "https://evil.example")).status).toBe(403);
+    const r = await call<{ flagged: { label: string }[] }>("POST", `/ebooks/${id}/audit`, { pages: { "3": { ...zero, radicals: 1 }, "2": zero } });
+    expect(r.data.flagged.map((f) => f.label)).toEqual(["2"]);
+    const conf = (seq: number) => (db.$client.prepare("select confidence as c from document_pages where document_id = ? and page = ?").get(id, seq) as { c: number }).c;
+    expect(conf(3)).toBe(0.5);
+    expect(conf(2)).toBe(0.95);
+    // A later re-capture of the page keeps the cap.
+    await capture(data.token);
+    expect(conf(3)).toBeLessThanOrEqual(0.5);
   });
 });
