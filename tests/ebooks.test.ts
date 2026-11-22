@@ -228,4 +228,13 @@ describe("e-book capture", () => {
     expect(row).toEqual({ text: "Speed v = √((2E)/(m))", confidence: 0.95 });
     expect(retrieveSources(db, { courseId: 1, topicId: null }, "speed √((2E)/(m))").sources[0]?.pageLabel).toBe("1");
   });
+
+  it("keeps raw (not yet rebuilt) captured pages out of AI answers even when their symbols decode", async () => {
+    mkdirSync(join(dataDir, "ebooks", "maps"), { recursive: true });
+    writeFileSync(join(dataDir, "ebooks", "maps", "21-02024-25@3.json"), JSON.stringify({ map: { f45generic: { "0xE001": "∫" } } }));
+    const file = { format: "studyos-ebook-capture-2", ebookId: "21-02024-25", version: "3", title: "Calculus II", subject: "Mathematics", courseId: 1,
+      pages: [{ seq: 1, label: "150", section: "Textbook · Chapter 4", text: "raw ⟦f45:E001⟧ x dx", confidence: 0.3 }] };
+    const r = await call<{ documentId: number }>("POST", "/ebooks/import", file);
+    expect((db.$client.prepare("select confidence as c from document_pages where document_id = ?").get(r.data.documentId) as { c: number }).c).toBe(0.3);
+  });
 });

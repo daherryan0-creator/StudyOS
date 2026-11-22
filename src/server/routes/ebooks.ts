@@ -96,6 +96,8 @@ export function registerEbookRoutes(app: Hono, ctx: RouteContext) {
     let confidence = decoded.hadTokens || p.stacked !== undefined
       ? decoded.unresolved > 0 ? 0.3 : (p.stacked ?? 0) > 3 ? 0.5 : 0.95
       : p.confidence;
+    // A capture can only lower confidence (raw, not-yet-rebuilt pages arrive at 0.3), never raise it.
+    if (p.confidence !== undefined && confidence !== null && confidence !== undefined) confidence = Math.min(confidence, p.confidence);
     const issues = notationIssues(readAudit(dataDir, documentId)[String(p.seq)], decoded.text);
     if (issues.length) confidence = Math.min(confidence ?? 1, 0.5);
     const values = {
