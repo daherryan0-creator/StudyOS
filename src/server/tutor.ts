@@ -253,6 +253,12 @@ export function retrieveSources(
     }
     if (wide.length) pool = wide;
   }
+  // Textbook pages whose maths couldn't be decoded reliably are kept out of AI answers until corrected.
+  const quality = pageMeta(db, [...new Set(pool.map((h) => h.documentId))]);
+  pool = pool.filter((h) => {
+    const m = quality.get(`${h.documentId}:${h.page}`);
+    return !(m?.origin === "ebook" && (m.confidence ?? 1) < 0.6);
+  });
   const hits = pool
     .filter((h) => {
       const w = words(h.text);

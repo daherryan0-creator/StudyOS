@@ -50,10 +50,15 @@ const pageSchema = z.object({
   confidence: z.number().min(0).max(1),
   /** JPEG of the page's background layer (diagrams, fraction bars, boxes), base64. */
   imageBase64: z.string().max(6_000_000).optional(),
+  /** Original page HTML (text spans over the background), for viewing the page exactly as published. */
+  html: z.string().max(3_000_000).optional(),
+  /** Rows of stacked maths (fractions, limits) that couldn't be rebuilt into one line. */
+  stacked: z.number().int().min(0).max(10_000).optional(),
+  fractions: z.number().int().min(0).max(10_000).optional(),
 });
 const finishSchema = z.object({ token, documentId: z.number().int().positive() });
 const importSchema = z.object({
-  format: z.literal("studyos-ebook-capture-1"),
+  format: z.enum(["studyos-ebook-capture-1", "studyos-ebook-capture-2"]),
   ebookId: bookSchema.shape.ebookId,
   version: bookSchema.shape.version,
   title: bookSchema.shape.title,
@@ -83,11 +88,16 @@ export function registerEbookRoutes(app: Hono, ctx: RouteContext) {
       throw new HTTPException(403, { message: "No open capture session. Start one in StudyOS first." });
   };
   /** Upsert one page by reading-order position (re-capturing never duplicates). */
-  function storePage(documentId: number, p: Omit<z.infer<typeof pageSchema>, "token" | "documentId">) {
+  function storePage(documentId: number, p: Omit<z.infer<typeof pageSchema>, "token" | "documentId">, ebookKey = "") {
+    const decoded = decodeGlyphTokens(p.text, glyphMap(dataDir, ebookKey));
+    // Confidence: any symbol we can't identify → keep out of AI answers; many unrebuilt stacked rows → maths flattened.
+    const confidence = decoded.hadTokens || p.stacked !== undefined
+      ? decoded.unresolved > 0 ? 0.3 : (p.stacked ?? 0) > 3 ? 0.5 : 0.95
+      : p.confidence;
     const values = {
-      text: p.text,
+      text: decoded.text,
       origin: "ebook" as const,
-      confidence: p.confidence,
+      confidence,
       label: p.label,
       section: p.section,
       updatedAt: now().toISOString(),
@@ -96,10 +106,9 @@ export function registerEbookRoutes(app: Hono, ctx: RouteContext) {
       .values({ documentId, page: p.seq, ...values })
       .onConflictDoUpdate({ target: [documentPages.documentId, documentPages.page], set: values })
       .run();
-    if (p.imageBase64) {
-      mkdirSync(join(dataDir, "ebooks", String(documentId)), { recursive: true });
-      writeFileSync(pageImagePath(dataDir, documentId, p.seq), Buffer.from(p.imageBase64, "base64"));
-    }
+    mkdirSync(join(dataDir, "ebooks", String(documentId)), { recursive: true });
+    if (p.imageBase64) writeFileSync(pageImagePath(dataDir, documentId, p.seq), Buffer.from(p.imageBase64, "base64"));
+    if (p.html) writeFileSync(join(dataDir, "ebooks", String(documentId), `${p.seq}.html`), p.html);
   }
   /** Find or create the one document for an e-book (ID + version). */
   function bookDocument(b: { ebookId: string; version: string; title: string; courseId: number }) {
@@ -189,7 +198,7 @@ export function registerEbookRoutes(app: Hono, ctx: RouteContext) {
     const input = await body(c.req, pageSchema);
     checkToken(input.token);
     ebookDoc(input.documentId);
-    storePage(input.documentId, input);
+    storePage(input.documentId, input, ebookDoc(input.documentId).ebookKey);
     return c.json({ ok: true, seq: input.seq });
   });
 
@@ -208,12 +217,44 @@ export function registerEbookRoutes(app: Hono, ctx: RouteContext) {
       throw new HTTPException(403, { message: "E-book captures can only be imported from this Mac" });
     const file = await body(c.req, importSchema);
     const d = bookDocument(file);
-    for (const p of file.pages) storePage(d.id, p);
+    for (const p of file.pages) storePage(d.id, p, d.ebookKey);
     return c.json({ documentId: d.id, ...finish(d.id) });
   });
 
   /** Completeness report for an e-book document. */
   app.get("/ebooks/:id/stats", (c) => c.json(ebookStats(db, ebookDoc(idParam(c.req.param("id"))).id)));
+
+  /**
+   * The page exactly as published: its original HTML with the book's own fonts and styles (copied to
+   * data/ebooks/assets/<ebook key>/) and its background image. Sandboxed: no scripts run.
+   */
+  app.get("/ebooks/:id/pages/:seq/view", (c) => {
+    const d = ebookDoc(idParam(c.req.param("id")));
+    const seq = idParam(c.req.param("seq"));
+    const path = join(dataDir, "ebooks", String(d.id), `${seq}.html`);
+    if (!existsSync(path)) notFound("Original page");
+    const assets = `/api/ebooks/assets/${encodeURIComponent(d.ebookKey)}`;
+    const body = readFileSync(path, "utf8")
+      .replace(/<script[\s\S]*?<\/script>/gi, "")
+      .replace(/src="[^"]*\/images\/[^"]*"/g, `src="/api/ebooks/${d.id}/pages/${seq}/image"`);
+    c.header("Content-Security-Policy", "default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'");
+    return c.html(`<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${assets}/FontSrc.css"><link rel="stylesheet" href="${assets}/Styles.css"><style>body{margin:0;background:#fff}</style></head><body>${body}</body></html>`);
+  });
+  /** The book's fonts and stylesheet for the original-page view (only files that exist in the book's asset folder). */
+  app.get("/ebooks/assets/:key/:file", (c) => {
+    const key = c.req.param("key");
+    const file = c.req.param("file");
+    if (!/^[0-9A-Za-z.@-]+$/.test(key) || !/^[0-9A-Za-z._-]+\.(css|otf|woff2?)$/.test(file)) notFound("Asset");
+    const sub = file.endsWith(".css") ? file : join("fonts", file);
+    const path = join(dataDir, "ebooks", "assets", key, sub);
+    if (!existsSync(path)) notFound("Asset");
+    c.header("Content-Type", file.endsWith(".css") ? "text/css" : "font/otf");
+    c.header("Cache-Control", "private, max-age=86400");
+    const raw = readFileSync(path);
+    // FontSrc.css points at ../fonts/x.otf: serve them from this route.
+    if (file === "FontSrc.css") return c.body(raw.toString("utf8").replace(/url\(\.\.\/fonts\//g, "url("));
+    return c.body(new Uint8Array(raw));
+  });
 
   /** The page's background image (diagrams, fraction bars, tables) for viewing in StudyOS. */
   app.get("/ebooks/:id/pages/:seq/image", (c) => {
@@ -284,4 +325,46 @@ export function pageMeta(db: DB, documentIds: number[]) {
     .all())
     out.set(`${p.id}:${p.page}`, { label: p.label, section: p.section, origin: p.origin, confidence: p.confidence });
   return out;
+}
+
+// ---------------------------------------------------------------- glyph decoding
+
+/** Verified per-font symbol map for a book: data/ebooks/maps/<ebook key>.json → { map: { font: { CODE: char|null } } }. */
+export function glyphMap(dataDir: string, ebookKey: string): Record<string, Record<string, string | null>> {
+  if (!ebookKey) return {};
+  const path = join(dataDir, "ebooks", "maps", `${ebookKey}.json`);
+  if (!existsSync(path)) return {};
+  try {
+    const raw = JSON.parse(readFileSync(path, "utf8")) as { map?: Record<string, Record<string, string | null>> };
+    const out: Record<string, Record<string, string | null>> = {};
+    for (const [font, codes] of Object.entries(raw.map ?? {})) {
+      const f = font.replace(/generic$/, "");
+      out[f] = {};
+      for (const [cp, ch] of Object.entries(codes)) out[f]![cp.replace(/^0x/i, "").toUpperCase()] = ch;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export const UNRESOLVED = "⟨?⟩";
+
+/**
+ * Replace ⟦font:CODE⟧ tokens with the verified symbol for that font. A token with no verified
+ * symbol becomes ⟨?⟩ (counted): symbols are never guessed.
+ */
+export function decodeGlyphTokens(text: string, map: Record<string, Record<string, string | null>>) {
+  let unresolved = 0;
+  let hadTokens = false;
+  const out = text.replace(/\u27E6([^:\u27E7]+):([0-9A-F]+)\u27E7/g, (_m, font: string, cp: string) => {
+    hadTokens = true;
+    const ch = map[font]?.[cp];
+    if (ch === undefined || ch === null) {
+      unresolved++;
+      return UNRESOLVED;
+    }
+    return ch;
+  });
+  return { text: out, unresolved, hadTokens };
 }

@@ -1,5 +1,5 @@
 /** SABIS e-book capture: session safety, dedupe, completeness report and textbook retrieval (synthetic pages only). */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
@@ -7,6 +7,7 @@ import { createApp } from "../src/server/app";
 import { openDatabase } from "../src/server/db/client";
 import { seedIfEmpty } from "../src/server/db/seed";
 import { formatSourcesBlock, retrieveSources } from "../src/server/tutor";
+import { decodeGlyphTokens } from "../src/server/routes/ebooks";
 
 const SABIS = "https://master-cms.sabis.net";
 const dirs: string[] = [];
@@ -33,8 +34,9 @@ describe("e-book capture", () => {
     return { status: res.status, headers: res.headers, data: (text ? JSON.parse(text) : null) as T };
   };
 
+  let dataDir = "";
   beforeEach(() => {
-    const dataDir = mkdtempSync(join(tmpdir(), "studyos-ebook-"));
+    dataDir = mkdtempSync(join(tmpdir(), "studyos-ebook-"));
     dirs.push(dataDir);
     db = openDatabase(":memory:");
     seedIfEmpty(db);
@@ -119,12 +121,11 @@ describe("e-book capture", () => {
     expect(ch3.sources.length).toBeGreaterThan(0);
     expect(ch3.sources.every((s) => s.section === "Textbook · Chapter 3")).toBe(true);
 
+    // Book p. 71's maths is unreliable: kept out of AI answers (still searchable and flagged for the student).
     const series = retrieveSources(db, { courseId: 1, topicId: null }, "when does an infinite geometric series converge");
-    const s71 = series.sources.find((s) => s.pageLabel === "71")!;
-    expect(s71.approxMath).toBe(true);
-    const block = formatSourcesBlock(series.sources, series.texts);
-    expect(block).toMatch(/Textbook · Chapter 2, page 71/);
-    expect(block).toMatch(/maths was rebuilt from the page layout/);
+    expect(series.sources.some((s) => s.pageLabel === "71")).toBe(false);
+    const block = formatSourcesBlock(geo.sources, geo.texts);
+    expect(block).toMatch(/Textbook · Chapter 1, page 2/);
 
     const docs = (await call<{ id: number; pagesToCheck: number[] }[]>("GET", "/documents?courseId=1")).data;
     expect(docs.find((d) => d.id === id)?.pagesToCheck).toEqual([4]);
@@ -147,5 +148,34 @@ describe("e-book capture", () => {
     expect(b.data).toMatchObject({ documentId: a.data.documentId, pages: PAGES.length });
     expect((await call("POST", "/ebooks/import", file, SABIS)).status).toBe(403);
     expect(retrieveSources(db, { courseId: 1, topicId: null }, "separable equations").sources[0]?.pageLabel).toBe("121");
+  });
+
+  it("decodes private maths glyphs per font with the verified map; unknown ones are flagged, never guessed", async () => {
+    const map = { f45: { E001: "∫", E002: "π" }, f46: { E001: "≤", E009: null } };
+    const d = decodeGlyphTokens("⟦f45:E001⟧ x dx and ⟦f46:E001⟧ 2⟦f45:E002⟧ ⟦f46:E009⟧ ⟦f99:E001⟧", map);
+    expect(d.text).toBe("∫ x dx and ≤ 2π ⟨?⟩ ⟨?⟩");
+    expect(d.unresolved).toBe(2);
+
+    mkdirSync(join(dataDir, "ebooks", "maps"), { recursive: true });
+    writeFileSync(join(dataDir, "ebooks", "maps", "21-02024-25@3.json"), JSON.stringify({ map: { f45generic: { "0xE001": "∫" } } }));
+    const file = {
+      format: "studyos-ebook-capture-2", ebookId: "21-02024-25", version: "3", title: "Calculus II (Textbook)", subject: "Mathematics", courseId: 1,
+      pages: [
+        { seq: 1, label: "150", section: "Textbook · Chapter 4", text: "Integration by substitution: ⟦f45:E001⟧ f(g(x)) g′(x) dx", confidence: 1, stacked: 0, html: '<div><img src="https://cdn.example/x/images/bg001.jpg"><span>Integration</span><script>alert(1)</script></div>' },
+        { seq: 2, label: "151", section: "Textbook · Chapter 4", text: "Substitution with an unknown sign ⟦f45:E00F⟧ here", confidence: 1, stacked: 0 },
+      ],
+    };
+    const r = await call<{ documentId: number; flaggedPages: { label: string }[] }>("POST", "/ebooks/import", file);
+    expect(r.data.flaggedPages.map((p) => p.label)).toEqual(["151"]);
+    const text = (db.$client.prepare("select text from document_pages where document_id = ? and page = 1").get(r.data.documentId) as { text: string }).text;
+    expect(text).toContain("∫ f(g(x))");
+    // The flagged page is searchable for the student but kept out of AI retrieval.
+    const srcs = retrieveSources(db, { courseId: 1, topicId: null }, "substitution");
+    expect(srcs.sources.map((s) => s.pageLabel)).toEqual(["150"]);
+    const view = await app.request(`/api/ebooks/${r.data.documentId}/pages/1/view`);
+    const html = await view.text();
+    expect(view.headers.get("content-security-policy")).toMatch(/script-src 'none'/);
+    expect(html).not.toMatch(/<script/);
+    expect(html).toContain(`/api/ebooks/${r.data.documentId}/pages/1/image`);
   });
 });
