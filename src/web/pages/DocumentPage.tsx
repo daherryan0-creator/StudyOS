@@ -29,6 +29,7 @@ const ORIGIN_LABEL = {
   manual: "Typed by you",
   ai: "Transcribed by AI (check it)",
   ocr: "Read on this Mac",
+  ebook: "From your SABIS e-book",
 } as const;
 
 export function DocumentPage() {

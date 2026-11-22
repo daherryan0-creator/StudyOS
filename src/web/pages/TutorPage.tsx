@@ -679,13 +679,15 @@ function MessageView({ m, onSaveMistake }: { m: ChatMessage; onSaveMistake?: () 
                     <li key={s.n}>
                       <Link to={`/library/${s.documentId}?page=${s.page}`}>
                         <span className="cite-chip">S{s.n}</span> {s.title}
-                        {s.pageCount > 1 && <span className="faint"> · page {s.page}</span>}
+                        {s.section && <span className="faint"> · {s.section}</span>}
+                        {(s.pageLabel || s.pageCount > 1) && <span className="faint"> · page {s.pageLabel || s.page}</span>}
                         {s.fromCourse && (
                           <span className="tag" style={{ marginLeft: 6 }} title="Linked supporting material from another course">
                             {CURRICULUM_LABEL[s.fromCourse.curriculum]} {s.fromCourse.name}
                           </span>
                         )}
                         {s.machineRead && <span className="faint"> · machine-read, check the page</span>}
+                        {s.approxMath && <span className="faint"> · maths approximate, check the page</span>}
                       </Link>
                     </li>
                   ))}

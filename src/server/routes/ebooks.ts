@@ -1,0 +1,284 @@
+/**
+ * SABIS e-book capture (the student's own e-books, used with their SABIS administrator's
+ * permission, kept private on this Mac).
+ *
+ * The SABIS® E-books viewer renders each page in the student's signed-in browser. A small
+ * capture script running in that viewer tab reads each rendered page (text with positions →
+ * reconstructed text; the page's background image) and posts it here. StudyOS stores it as a
+ * private Library document with the book's original page labels and chapter/section, then
+ * indexes it for search and tutor retrieval. Nothing is sent to any AI service by this step.
+ *
+ * Safety: capture routes accept requests only from https://master-cms.sabis.net (CORS +
+ * Private Network Access), only with a one-time session token created locally, and only while
+ * that session is open. The token can only be created from this Mac (no foreign Origin).
+ */
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { eq, inArray } from "drizzle-orm";
+import type { Context, Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+import type { DB } from "../db/client";
+import { courses, documentPages, documents } from "../db/schema";
+import { body, idParam, notFound, type RouteContext } from "../http";
+import { refreshTextStatus, reindexDocument } from "../materials/store";
+import { logActivity } from "../services";
+
+export const SABIS_ORIGIN = "https://master-cms.sabis.net";
+const SESSION_MS = 3 * 60 * 60 * 1000;
+
+const token = z.string().min(16).max(100);
+const bookSchema = z.object({
+  token,
+  ebookId: z.string().regex(/^[0-9A-Za-z-]{3,40}$/),
+  version: z.string().regex(/^[0-9A-Za-z.]{1,10}$/),
+  title: z.string().trim().min(1).max(300),
+  subject: z.string().trim().max(60).default(""),
+  courseId: z.number().int().positive(),
+});
+const pageSchema = z.object({
+  token,
+  documentId: z.number().int().positive(),
+  /** Position in the viewer's reading order (1-based). */
+  seq: z.number().int().min(1).max(5000),
+  /** Page number printed in the book, e.g. "71" or "902". */
+  label: z.string().trim().max(20).default(""),
+  section: z.string().trim().max(200).default(""),
+  text: z.string().max(200_000),
+  /** 0–1: how reliably the maths could be reconstructed from the layout. */
+  confidence: z.number().min(0).max(1),
+  /** JPEG of the page's background layer (diagrams, fraction bars, boxes), base64. */
+  imageBase64: z.string().max(6_000_000).optional(),
+});
+const finishSchema = z.object({ token, documentId: z.number().int().positive() });
+const importSchema = z.object({
+  format: z.literal("studyos-ebook-capture-1"),
+  ebookId: bookSchema.shape.ebookId,
+  version: bookSchema.shape.version,
+  title: bookSchema.shape.title,
+  subject: bookSchema.shape.subject,
+  courseId: bookSchema.shape.courseId,
+  pages: z.array(pageSchema.omit({ token: true, documentId: true })).min(1).max(5000),
+});
+
+export const ebookKeyOf = (ebookId: string, version: string) => `${ebookId}@${version}`;
+
+function pageImagePath(dataDir: string, documentId: number, seq: number) {
+  return join(dataDir, "ebooks", String(documentId), `${seq}.jpg`);
+}
+
+export function registerEbookRoutes(app: Hono, ctx: RouteContext) {
+  const { db, dataDir, now } = ctx;
+  let session: { token: string; expires: number } | null = null;
+
+  const cors = (c: Context) => {
+    if (c.req.header("origin") === SABIS_ORIGIN) {
+      c.header("Access-Control-Allow-Origin", SABIS_ORIGIN);
+      c.header("Vary", "Origin");
+    }
+  };
+  const checkToken = (t: string) => {
+    if (!session || session.expires < Date.now() || t !== session.token)
+      throw new HTTPException(403, { message: "No open capture session. Start one in StudyOS first." });
+  };
+  /** Upsert one page by reading-order position (re-capturing never duplicates). */
+  function storePage(documentId: number, p: Omit<z.infer<typeof pageSchema>, "token" | "documentId">) {
+    const values = {
+      text: p.text,
+      origin: "ebook" as const,
+      confidence: p.confidence,
+      label: p.label,
+      section: p.section,
+      updatedAt: now().toISOString(),
+    };
+    db.insert(documentPages)
+      .values({ documentId, page: p.seq, ...values })
+      .onConflictDoUpdate({ target: [documentPages.documentId, documentPages.page], set: values })
+      .run();
+    if (p.imageBase64) {
+      mkdirSync(join(dataDir, "ebooks", String(documentId)), { recursive: true });
+      writeFileSync(pageImagePath(dataDir, documentId, p.seq), Buffer.from(p.imageBase64, "base64"));
+    }
+  }
+  /** Find or create the one document for an e-book (ID + version). */
+  function bookDocument(b: { ebookId: string; version: string; title: string; courseId: number }) {
+    if (!db.select({ id: courses.id }).from(courses).where(eq(courses.id, b.courseId)).get()) notFound("Course");
+    const key = ebookKeyOf(b.ebookId, b.version);
+    const existing = db.select().from(documents).where(eq(documents.ebookKey, key)).get();
+    if (existing) return existing;
+    const [d] = db
+      .insert(documents)
+      .values({
+        courseId: b.courseId,
+        title: b.title,
+        kind: "textbook",
+        source: `SABIS® E-books (e-book ${b.ebookId}, v${b.version}; private copy, used with permission)`,
+        originalName: `${b.ebookId} v${b.version}`,
+        mime: "text/x-sabis-ebook",
+        size: 0,
+        ebookKey: key,
+        textStatus: "pending",
+        createdAt: now().toISOString(),
+      })
+      .returning()
+      .all();
+    logActivity(db, "document_added", { courseId: b.courseId, data: { title: b.title, source: "sabis-ebook" } });
+    return d!;
+  }
+  function finish(documentId: number) {
+    const stats = ebookStats(db, documentId);
+    db.update(documents).set({ pageCount: stats.pages, textStatus: "extracted", textError: "" }).where(eq(documents.id, documentId)).run();
+    reindexDocument(db, documentId);
+    refreshTextStatus(db, documentId);
+    return stats;
+  }
+
+  const ebookDoc = (id: number) => {
+    const d = db.select().from(documents).where(eq(documents.id, id)).get();
+    if (!d || !d.ebookKey) throw new HTTPException(404, { message: "E-book document not found" });
+    return d;
+  };
+
+  // Preflight for the capture script (CORS + Chrome Private Network Access).
+  app.options("/ebooks/capture/*", (c) => {
+    if (c.req.header("origin") !== SABIS_ORIGIN) return c.body(null, 403);
+    c.header("Access-Control-Allow-Origin", SABIS_ORIGIN);
+    c.header("Access-Control-Allow-Methods", "POST");
+    c.header("Access-Control-Allow-Headers", "Content-Type");
+    c.header("Access-Control-Allow-Private-Network", "true");
+    c.header("Access-Control-Max-Age", "600");
+    c.header("Vary", "Origin");
+    return c.body(null, 204);
+  });
+
+  /** Open a capture session (only from this Mac: requests carrying a foreign Origin are refused). */
+  app.post("/ebooks/session", (c) => {
+    const origin = c.req.header("origin");
+    if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin))
+      throw new HTTPException(403, { message: "Capture sessions can only be started from StudyOS" });
+    session = { token: randomBytes(24).toString("hex"), expires: Date.now() + SESSION_MS };
+    return c.json({ token: session.token, expiresAt: new Date(session.expires).toISOString() }, 201);
+  });
+  app.delete("/ebooks/session", (c) => {
+    session = null;
+    return c.body(null, 204);
+  });
+
+  /** Register (or resume) a book. The same e-book ID + version always maps to one document. */
+  app.post("/ebooks/capture/book", async (c) => {
+    cors(c);
+    const input = await body(c.req, bookSchema);
+    checkToken(input.token);
+    const d = bookDocument(input);
+    const have = db
+      .select({ seq: documentPages.page })
+      .from(documentPages)
+      .where(eq(documentPages.documentId, d.id))
+      .all()
+      .map((r) => r.seq);
+    return c.json({ documentId: d.id, capturedSeqs: have });
+  });
+
+  /** Store one page (upsert by reading-order position, so re-capturing never duplicates). */
+  app.post("/ebooks/capture/page", async (c) => {
+    cors(c);
+    const input = await body(c.req, pageSchema);
+    checkToken(input.token);
+    ebookDoc(input.documentId);
+    storePage(input.documentId, input);
+    return c.json({ ok: true, seq: input.seq });
+  });
+
+  /** Finish: index for search/tutor and report completeness. */
+  app.post("/ebooks/capture/finish", async (c) => {
+    cors(c);
+    const input = await body(c.req, finishSchema);
+    checkToken(input.token);
+    return c.json(finish(ebookDoc(input.documentId).id));
+  });
+
+  /** Import a capture file made by scripts/ebook-capture.js in "download" mode (only from this Mac). */
+  app.post("/ebooks/import", async (c) => {
+    const origin = c.req.header("origin");
+    if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin))
+      throw new HTTPException(403, { message: "E-book captures can only be imported from this Mac" });
+    const file = await body(c.req, importSchema);
+    const d = bookDocument(file);
+    for (const p of file.pages) storePage(d.id, p);
+    return c.json({ documentId: d.id, ...finish(d.id) });
+  });
+
+  /** Completeness report for an e-book document. */
+  app.get("/ebooks/:id/stats", (c) => c.json(ebookStats(db, ebookDoc(idParam(c.req.param("id"))).id)));
+
+  /** The page's background image (diagrams, fraction bars, tables) for viewing in StudyOS. */
+  app.get("/ebooks/:id/pages/:seq/image", (c) => {
+    const id = ebookDoc(idParam(c.req.param("id"))).id;
+    const path = pageImagePath(dataDir, id, idParam(c.req.param("seq")));
+    if (!existsSync(path)) notFound("Page image");
+    c.header("Content-Type", "image/jpeg");
+    c.header("Cache-Control", "private, max-age=3600");
+    return c.body(readFileSync(path));
+  });
+}
+
+export interface EbookStats {
+  pages: number;
+  emptyPages: number[];
+  /** Pages whose maths couldn't be reconstructed reliably from the layout (check against the page). */
+  flaggedPages: { seq: number; label: string; confidence: number }[];
+  sections: { section: string; pages: number; firstLabel: string }[];
+  /** Gaps in the reading order (pages never captured). */
+  missingSeqs: number[];
+}
+
+export function ebookStats(db: DB, documentId: number): EbookStats {
+  const rows = db
+    .select({
+      seq: documentPages.page,
+      label: documentPages.label,
+      section: documentPages.section,
+      text: documentPages.text,
+      confidence: documentPages.confidence,
+    })
+    .from(documentPages)
+    .where(eq(documentPages.documentId, documentId))
+    .orderBy(documentPages.page)
+    .all();
+  const max = rows.length ? rows[rows.length - 1]!.seq : 0;
+  const have = new Set(rows.map((r) => r.seq));
+  const sections = new Map<string, { pages: number; firstLabel: string }>();
+  for (const r of rows) {
+    const s = sections.get(r.section) ?? { pages: 0, firstLabel: r.label };
+    s.pages++;
+    sections.set(r.section, s);
+  }
+  return {
+    pages: rows.length,
+    emptyPages: rows.filter((r) => !r.text.trim()).map((r) => r.seq),
+    flaggedPages: rows.filter((r) => (r.confidence ?? 1) < 0.6).map((r) => ({ seq: r.seq, label: r.label, confidence: r.confidence ?? 0 })),
+    sections: [...sections].map(([section, v]) => ({ section, ...v })),
+    missingSeqs: Array.from({ length: max }, (_, i) => i + 1).filter((n) => !have.has(n)),
+  };
+}
+
+/** Page labels, sections and origins for the pages of some documents. */
+export function pageMeta(db: DB, documentIds: number[]) {
+  const out = new Map<string, { label: string; section: string; origin: string; confidence: number | null }>();
+  if (!documentIds.length) return out;
+  for (const p of db
+    .select({
+      id: documentPages.documentId,
+      page: documentPages.page,
+      label: documentPages.label,
+      section: documentPages.section,
+      origin: documentPages.origin,
+      confidence: documentPages.confidence,
+    })
+    .from(documentPages)
+    .where(inArray(documentPages.documentId, documentIds))
+    .all())
+    out.set(`${p.id}:${p.page}`, { label: p.label, section: p.section, origin: p.origin, confidence: p.confidence });
+  return out;
+}

@@ -61,6 +61,7 @@ import { registerRevisionRoutes } from "./routes/revision";
 import { registerMistakeRoutes } from "./routes/mistakes";
 import { registerNoteRoutes } from "./routes/notes";
 import { registerSolveRoutes } from "./routes/solve";
+import { registerEbookRoutes } from "./routes/ebooks";
 import { registerTutorRoutes } from "./routes/tutor";
 import {
   buildExams,
@@ -496,6 +497,7 @@ export function createApp({ db, dataDir, ai = createRegistry([]), now = () => ne
   registerRevisionRoutes(app, ctx);
   registerNoteRoutes(app, ctx);
   registerSolveRoutes(app, ctx);
+  registerEbookRoutes(app, ctx);
 
   app.notFound((c) => c.json({ error: "Not found" } satisfies ApiError, 404));
 

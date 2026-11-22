@@ -255,6 +255,12 @@ export interface RetrievedSource {
   snippet: string;
   /** Text was machine-read from handwriting/scans: approximate, check the page. */
   machineRead?: boolean;
+  /** E-book page whose maths was rebuilt from the layout and may be imprecise. */
+  approxMath?: boolean;
+  /** Page number printed in the book (e-books), when it differs from the reading-order position. */
+  pageLabel?: string;
+  /** Chapter / section of the page (e-books). */
+  section?: string;
   /** Set when the document belongs to another course (a linked supporting source). */
   fromCourse?: { name: string; code: string; curriculum: Curriculum };
 }

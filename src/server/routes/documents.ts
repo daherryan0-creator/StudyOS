@@ -37,6 +37,7 @@ import { ocrNeedsCheck } from "../materials/ocr";
 /** Empty pages, and machine-read pages with low confidence, should be checked by the student. */
 function pageNeedsCheck(text: string, origin: string, confidence: number | null) {
   if (!text.trim()) return true;
+  if (origin === "ebook") return (confidence ?? 1) < 0.6;
   return origin === "ocr" && ocrNeedsCheck(text, confidence);
 }
 

@@ -21,6 +21,7 @@ import {
   topics,
 } from "./db/schema";
 import { searchChunks } from "./materials/store";
+import { pageMeta } from "./routes/ebooks";
 import type { ChatTurn } from "./ai/types";
 
 type ConversationRow = typeof conversations.$inferSelect;
@@ -226,7 +227,33 @@ export function retrieveSources(
   // near-identical excerpts so the sources stay varied.
   const words = (t: string) => new Set(t.toLowerCase().split(/\W+/).filter((w) => w.length > 2));
   const kept: Set<string>[] = [];
-  const hits = searchChunks(db, q, { documentIds: docs.map((d) => d.id), limit: limit * 3 })
+  // "Chapter 3" in the question: search within that chapter of the student's textbooks first.
+  const chapterNo = /\bchapter\s+(\d{1,2})\b/i.exec(query)?.[1];
+  let pool = searchChunks(db, q, { documentIds: docs.map((d) => d.id), limit: limit * 3 });
+  if (chapterNo) {
+    const meta = pageMeta(db, docs.map((d) => d.id));
+    const inChapter = (docId: number, page: number) =>
+      new RegExp(`\\bchapter\\s*${chapterNo}\\b`, "i").test(meta.get(`${docId}:${page}`)?.section ?? "");
+    const wide = searchChunks(db, q, { documentIds: docs.map((d) => d.id), limit: 200 }).filter((h) => inChapter(h.documentId, h.page));
+    // Fill up with the chapter's own pages (in book order) when the wording matches few of them.
+    if (wide.length < limit) {
+      const seen = new Set(wide.map((h) => `${h.documentId}:${h.page}`));
+      for (const [key, m] of meta) {
+        if (wide.length >= limit * 2) break;
+        const [docId, page] = key.split(":").map(Number) as [number, number];
+        if (seen.has(key) || !inChapter(docId, page)) continue;
+        const text = db
+          .select({ t: documentPages.text })
+          .from(documentPages)
+          .where(and(eq(documentPages.documentId, docId), eq(documentPages.page, page)))
+          .get()?.t;
+        if (text?.trim()) wide.push({ documentId: docId, page, chunk: 0, text: text.slice(0, 1600), snippet: "", score: 0 } as (typeof wide)[number]);
+        void m;
+      }
+    }
+    if (wide.length) pool = wide;
+  }
+  const hits = pool
     .filter((h) => {
       const w = words(h.text);
       const dup = kept.some((k) => {
@@ -241,19 +268,17 @@ export function retrieveSources(
   const byId = new Map(docs.map((d) => [d.id, d]));
   const sources: RetrievedSource[] = [];
   const texts: string[] = [];
-  const origins = new Map(
-    db
-      .select({ id: documentPages.documentId, page: documentPages.page, origin: documentPages.origin })
-      .from(documentPages)
-      .where(inArray(documentPages.documentId, [...new Set(hits.map((h) => h.documentId))].concat(-1)))
-      .all()
-      .map((p) => [`${p.id}:${p.page}`, p.origin]),
-  );
+  const meta = pageMeta(db, [...new Set(hits.map((h) => h.documentId))]);
   hits.forEach((h, i) => {
     const d = byId.get(h.documentId)!;
-    const machineRead = origins.get(`${h.documentId}:${h.page}`) === "ocr";
+    const m = meta.get(`${h.documentId}:${h.page}`);
+    const machineRead = m?.origin === "ocr";
+    const approxMath = m?.origin === "ebook" && (m.confidence ?? 1) < 0.6;
     sources.push({
       ...(machineRead ? { machineRead } : {}),
+      ...(approxMath ? { approxMath } : {}),
+      ...(m?.label ? { pageLabel: m.label } : {}),
+      ...(m?.section ? { section: m.section } : {}),
       ...(d.courseId !== conv.courseId
         ? { fromCourse: { name: d.courseName, code: d.courseCode, curriculum: d.curriculum } }
         : {}),
@@ -274,7 +299,11 @@ export function formatSourcesBlock(sources: RetrievedSource[], texts: string[]):
   const body = sources
     .map(
       (s, i) =>
-        `[S${s.n}] "${s.title}"${s.pageCount > 1 ? `, page ${s.page} of ${s.pageCount}` : ""}${
+        `[S${s.n}] "${s.title}"${s.section ? `, ${s.section}` : ""}${s.pageLabel ? `, page ${s.pageLabel}` : s.pageCount > 1 ? `, page ${s.page} of ${s.pageCount}` : ""}${
+          s.approxMath
+            ? " (the student's textbook; this page's maths was rebuilt from the page layout, so fractions and powers may be flattened: don't quote formulas from it as exact, and tell the student to check the page)"
+            : ""
+        }${
           s.fromCourse
             ? ` (supporting material from the student's ${s.fromCourse.curriculum === "sabis" ? "SABIS" : "Cambridge"} ${s.fromCourse.name}${s.fromCourse.code ? " " + s.fromCourse.code : ""} course, not this course's own syllabus: use it for explanations and practice, say where it comes from when you cite it, and don't assume its scope, notation or mark scheme match this exam)`
             : ""

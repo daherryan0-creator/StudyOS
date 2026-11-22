@@ -220,6 +220,8 @@ export const documents = sqliteTable(
     originalName: text("original_name").notNull().default(""),
     /** File name inside data/uploads (sha256 + ext); empty for typed text. */
     storedName: text("stored_name").notNull().default(""),
+    /** SABIS e-book identity "<e-book ID>@<version>" for documents captured from the viewer (dedupe key). */
+    ebookKey: text("ebook_key").notNull().default(""),
     mime: text("mime").notNull(),
     size: integer("size").notNull().default(0),
     sha256: text("sha256").notNull().default(""),
@@ -264,8 +266,12 @@ export const documentPages = sqliteTable(
     /** pdf = embedded text layer, manual = typed by you, ai = transcribed by a vision model,
      *  ocr = recognised on this Mac (approximate for handwriting). */
     origin: text("origin").$type<PageTextOrigin>().notNull().default("pdf"),
-    /** On-device recognition confidence 0–1 (only for origin "ocr"). */
+    /** On-device recognition confidence 0–1 (origin "ocr"), or text-reconstruction confidence (origin "ebook"). */
     confidence: real("confidence"),
+    /** The page number printed in the source (e-books: e.g. "71", "902"); empty = same as `page`. */
+    label: text("label").notNull().default(""),
+    /** Chapter / section the page belongs to (e-books), e.g. "Textbook · Chapter 2". */
+    section: text("section").notNull().default(""),
     updatedAt: createdAt(),
   },
   (t) => [uniqueIndex("document_pages_doc_page_idx").on(t.documentId, t.page)],
