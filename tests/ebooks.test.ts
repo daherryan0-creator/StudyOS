@@ -220,10 +220,14 @@ describe("e-book capture", () => {
       pages: [
         { seq: 2, text: "Speed v = √((2E)/(m))", issues: { overlines: 0 } },
         { seq: 3, text: "A bar over x here", issues: { overlines: 1 } },
+        { seq: 4, text: "⎛ 1 ⎞\n⎝ 2 ⎠", issues: {} },
       ],
     });
     expect(r.data.verified).toBe(1);
-    expect(r.data.flagged).toEqual([{ seq: 3, label: "2", why: ["overlines: 1"] }]);
+    expect(r.data.flagged).toEqual([
+      { seq: 3, label: "2", why: ["overlines: 1"] },
+      { seq: 4, label: "71", why: ["stretched brackets: 4"] },
+    ]);
     const row = db.$client.prepare("select text, confidence from document_pages where document_id = ? and page = 2").get(id) as { text: string; confidence: number };
     expect(row).toEqual({ text: "Speed v = √((2E)/(m))", confidence: 0.95 });
     expect(retrieveSources(db, { courseId: 1, topicId: null }, "speed √((2E)/(m))").sources[0]?.pageLabel).toBe("1");

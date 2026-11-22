@@ -298,6 +298,9 @@ export function registerEbookRoutes(app: Hono, ctx: RouteContext) {
       const decoded = decodeGlyphTokens(p.text, map);
       const why = Object.entries(p.issues).filter(([, n]) => n > 0).map(([k, n]) => `${k}: ${n}`);
       if (decoded.unresolved) why.push(`unknown symbols: ${decoded.unresolved}`);
+      // Large brackets/integrals built from stacked pieces spread over several text lines.
+      const pieces = (decoded.text.match(/[⎛⎜⎝⎞⎟⎠⎡⎢⎣⎤⎥⎦⎧⎨⎩⎫⎬⎭⌠⎮⌡]/g) || []).length;
+      if (pieces) why.push(`stretched brackets: ${pieces}`);
       const confidence = decoded.unresolved ? 0.3 : why.length ? 0.5 : 0.95;
       if (why.length) flagged.push({ seq: p.seq, label: row.label, why });
       else verified++;
