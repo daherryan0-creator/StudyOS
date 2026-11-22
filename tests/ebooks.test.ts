@@ -211,4 +211,21 @@ describe("e-book capture", () => {
     await capture(data.token);
     expect(conf(3)).toBeLessThanOrEqual(0.5);
   });
+
+  it("replaces text with the evidence-based re-extraction and keeps unplaced notation flagged", async () => {
+    const { data } = await call<{ token: string }>("POST", "/ebooks/session");
+    const id = await capture(data.token);
+    expect((await call("POST", `/ebooks/${id}/reextract`, { pages: [] }, "https://evil.example")).status).toBe(403);
+    const r = await call<{ verified: number; flagged: { label: string; why: string[] }[] }>("POST", `/ebooks/${id}/reextract`, {
+      pages: [
+        { seq: 2, text: "Speed v = √((2E)/(m))", issues: { overlines: 0 } },
+        { seq: 3, text: "A bar over x here", issues: { overlines: 1 } },
+      ],
+    });
+    expect(r.data.verified).toBe(1);
+    expect(r.data.flagged).toEqual([{ seq: 3, label: "2", why: ["overlines: 1"] }]);
+    const row = db.$client.prepare("select text, confidence from document_pages where document_id = ? and page = 2").get(id) as { text: string; confidence: number };
+    expect(row).toEqual({ text: "Speed v = √((2E)/(m))", confidence: 0.95 });
+    expect(retrieveSources(db, { courseId: 1, topicId: null }, "speed √((2E)/(m))").sources[0]?.pageLabel).toBe("1");
+  });
 });

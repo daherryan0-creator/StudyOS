@@ -259,6 +259,57 @@ export function registerEbookRoutes(app: Hono, ctx: RouteContext) {
     return c.json({ audited: Object.keys(input.pages).length, flagged });
   });
 
+  /**
+   * Evidence-based re-extraction (scripts/ebook-reextract.js, run in the original-page view): fractions
+   * only where the page image has a bar, roots only where it has a root sign. Replaces the page text;
+   * pages with notation that still couldn't be placed, or unknown symbols, stay out of AI answers.
+   */
+  app.post("/ebooks/:id/reextract", async (c) => {
+    const origin = c.req.header("origin");
+    if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin))
+      throw new HTTPException(403, { message: "Re-extraction can only be saved from this Mac" });
+    const d = ebookDoc(idParam(c.req.param("id")));
+    const input = await body(
+      c.req,
+      z.object({
+        pages: z
+          .array(
+            z.object({
+              seq: z.number().int().min(1),
+              text: z.string().max(200_000),
+              issues: z.record(z.string().max(40), z.number().int().min(0)),
+            }),
+          )
+          .max(5000),
+      }),
+    );
+    const map = glyphMap(dataDir, d.ebookKey ?? "");
+    const flagged: { seq: number; label: string; why: string[] }[] = [];
+    let verified = 0;
+    for (const p of input.pages) {
+      const row = db
+        .select({ label: documentPages.label })
+        .from(documentPages)
+        .where(and(eq(documentPages.documentId, d.id), eq(documentPages.page, p.seq)))
+        .get();
+      if (!row) continue;
+      const decoded = decodeGlyphTokens(p.text, map);
+      const why = Object.entries(p.issues).filter(([, n]) => n > 0).map(([k, n]) => `${k}: ${n}`);
+      if (decoded.unresolved) why.push(`unknown symbols: ${decoded.unresolved}`);
+      const confidence = decoded.unresolved ? 0.3 : why.length ? 0.5 : 0.95;
+      if (why.length) flagged.push({ seq: p.seq, label: row.label, why });
+      else verified++;
+      db.update(documentPages)
+        .set({ text: decoded.text, confidence, updatedAt: now().toISOString() })
+        .where(and(eq(documentPages.documentId, d.id), eq(documentPages.page, p.seq)))
+        .run();
+    }
+    mkdirSync(join(dataDir, "ebooks", String(d.id)), { recursive: true });
+    writeFileSync(join(dataDir, "ebooks", String(d.id), "reextract.json"), JSON.stringify({ at: now().toISOString(), flagged }));
+    reindexDocument(db, d.id);
+    return c.json({ pages: input.pages.length, verified, flagged });
+  });
+
   /** Completeness report for an e-book document. */
   app.get("/ebooks/:id/stats", (c) => c.json(ebookStats(db, ebookDoc(idParam(c.req.param("id"))).id)));
 
