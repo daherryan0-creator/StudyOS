@@ -20,6 +20,7 @@ import type {
   ResourceKind,
   TopicStatus,
 } from "../../shared/domain";
+import type { BlockStatus, RevisionPhase } from "../../shared/revision";
 
 const createdAt = () =>
   text("created_at")
@@ -354,3 +355,60 @@ export const aiUsage = sqliteTable(
   },
   (t) => [index("ai_usage_date_idx").on(t.provider, t.date)],
 );
+
+// ---------------------------------------------------------------- Exam Tomorrow
+
+/** A time-boxed revision plan for one upcoming exam. */
+export const revisionPlans = sqliteTable(
+  "revision_plans",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    courseId: integer("course_id")
+      .notNull()
+      .references(() => courses.id, { onDelete: "cascade" }),
+    examId: integer("exam_id").references(() => exams.id, { onDelete: "set null" }),
+    title: text("title").notNull(),
+    /** Calendar date YYYY-MM-DD of the exam. */
+    examDate: text("exam_date").notNull(),
+    /** Study time available when the plan was made (minutes). */
+    minutesAvailable: integer("minutes_available").notNull(),
+    /** Time left as last told by the student (minutes); drives re-fitting. */
+    minutesLeft: integer("minutes_left").notNull(),
+    chapterIds: text("chapter_ids").notNull().default("[]"),
+    weakTopicIds: text("weak_topic_ids").notNull().default("[]"),
+    /** Weak spots typed by the student (JSON string[]). */
+    weakNotes: text("weak_notes").notNull().default("[]"),
+    goals: text("goals").notNull().default(""),
+    status: text("status").$type<"active" | "finished">().notNull().default("active"),
+    createdAt: createdAt(),
+    updatedAt: createdAt(),
+  },
+  (t) => [index("revision_plans_course_idx").on(t.courseId)],
+);
+
+/** One block of a revision plan (understand / practice / mistakes / final review). */
+export const revisionBlocks = sqliteTable(
+  "revision_blocks",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    planId: integer("plan_id")
+      .notNull()
+      .references(() => revisionPlans.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    phase: text("phase").$type<RevisionPhase>().notNull(),
+    unitKey: text("unit_key"),
+    label: text("label").notNull().default(""),
+    chapterId: integer("chapter_id").references(() => chapters.id, { onDelete: "set null" }),
+    topicId: integer("topic_id").references(() => topics.id, { onDelete: "set null" }),
+    minutes: integer("minutes").notNull(),
+    status: text("status").$type<BlockStatus>().notNull().default("todo"),
+    reason: text("reason").notNull().default(""),
+    guided: integer("guided", { mode: "boolean" }).notNull().default(false),
+    confidence: integer("confidence"),
+    note: text("note").notNull().default(""),
+    conversationId: integer("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+    completedAt: text("completed_at"),
+  },
+  (t) => [index("revision_blocks_plan_idx").on(t.planId)],
+);
+

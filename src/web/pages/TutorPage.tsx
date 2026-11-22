@@ -143,7 +143,14 @@ export function TutorPage() {
       </aside>
       <section className="tutor-main">
         {Number.isFinite(id) ? (
-          <ChatView key={id} id={id} initialDraft={search.get("draft") ?? ""} />
+          <>
+            {search.get("plan") && (
+              <Link to={`/revise/${search.get("plan")}`} className="plan-back">
+                ← Back to your Exam Tomorrow plan (rate this block there when you're done)
+              </Link>
+            )}
+            <ChatView key={id} id={id} initialDraft={search.get("draft") ?? ""} />
+          </>
         ) : params.id === "new" ? (
           <Loading />
         ) : (

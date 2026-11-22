@@ -33,6 +33,8 @@ import {
   courses,
   conversations,
   documentCourseLinks,
+  revisionBlocks,
+  revisionPlans,
   documentPages,
   documents,
   examTopics,
@@ -50,6 +52,7 @@ import { createRegistry, type AiRegistry } from "./ai/registry";
 import type { OcrRunner } from "./materials/ocr";
 import { createExtractionQueue } from "./materials/store";
 import { registerDocumentRoutes } from "./routes/documents";
+import { registerRevisionRoutes } from "./routes/revision";
 import { registerMistakeRoutes } from "./routes/mistakes";
 import { registerTutorRoutes } from "./routes/tutor";
 import {
@@ -464,6 +467,8 @@ export function createApp({ db, dataDir, ai = createRegistry([]), now = () => ne
       documents: db.select().from(documents).orderBy(asc(documents.id)).all(),
       documentPages: db.select().from(documentPages).orderBy(asc(documentPages.id)).all(),
       documentCourseLinks: db.select().from(documentCourseLinks).all(),
+      revisionPlans: db.select().from(revisionPlans).all(),
+      revisionBlocks: db.select().from(revisionBlocks).all(),
       conversations: db.select().from(conversations).orderBy(asc(conversations.id)).all(),
       messages: db.select().from(messages).orderBy(asc(messages.id)).all(),
       mistakes: db.select().from(mistakes).orderBy(asc(mistakes.id)).all(),
@@ -476,6 +481,7 @@ export function createApp({ db, dataDir, ai = createRegistry([]), now = () => ne
   registerDocumentRoutes(app, ctx);
   registerTutorRoutes(app, ctx);
   registerMistakeRoutes(app, ctx);
+  registerRevisionRoutes(app, ctx);
 
   app.notFound((c) => c.json({ error: "Not found" } satisfies ApiError, 404));
 

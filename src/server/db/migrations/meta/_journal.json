@@ -50,6 +50,13 @@
       "when": 1795304220301,
       "tag": "0006_milky_gargoyle",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1795305353462,
+      "tag": "0007_nebulous_quasimodo",
+      "breakpoints": true
     }
   ]
 }

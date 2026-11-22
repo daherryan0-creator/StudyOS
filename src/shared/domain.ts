@@ -445,3 +445,37 @@ export const mistakeUpdateSchema = z.object({
   /** Mark one review done: bumps reviewCount and schedules the next one. */
   reviewed: z.boolean().optional(),
 });
+
+// ---------------------------------------------------------------------------
+// Exam Tomorrow
+// ---------------------------------------------------------------------------
+
+export const revisionPlanCreateSchema = z
+  .object({
+    courseId: z.number().int().positive(),
+    /** An exam already in StudyOS… */
+    examId: z.number().int().positive().nullable().optional(),
+    /** …or a new one to add. */
+    newExam: z
+      .object({ title, date: isoDate, paperId: z.number().int().positive().nullable().optional() })
+      .nullable()
+      .optional(),
+    chapterIds: z.array(z.number().int().positive()).max(60).default([]),
+    weakTopicIds: z.array(z.number().int().positive()).max(60).default([]),
+    weakNotes: z.array(z.string().trim().min(1).max(160)).max(20).default([]),
+    hours: z.number().min(0.5).max(16),
+    goals: z.string().max(2000).default(""),
+  })
+  .refine((v) => v.examId || v.newExam, { message: "Choose an exam or add a new one" })
+  .refine((v) => v.chapterIds.length + v.weakTopicIds.length + v.weakNotes.length > 0, {
+    message: "Choose at least one chapter or weak spot",
+  });
+
+export const blockCompleteSchema = z.object({
+  confidence: z.number().int().min(1).max(5),
+  minutesSpent: z.number().int().min(1).max(600).optional(),
+  note: z.string().max(2000).optional().default(""),
+});
+
+export const timeLeftSchema = z.object({ hoursLeft: z.number().min(0).max(16) });
+

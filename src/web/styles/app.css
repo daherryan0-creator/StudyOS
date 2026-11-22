@@ -2652,3 +2652,189 @@ mark {
   font-size: 12.5px;
   margin: 0 0 8px;
 }
+
+/* ---- Exam Tomorrow ---- */
+.revise-form {
+  display: grid;
+  gap: 18px;
+}
+.revise-form .field > span {
+  font-weight: 600;
+}
+.check-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.check-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--text-2);
+}
+.check-chip input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.check-chip:focus-within {
+  outline: 2px solid var(--cc, var(--text-2));
+  outline-offset: 1px;
+}
+.check-chip.on {
+  border-color: var(--text-2);
+  color: var(--text);
+  background: var(--surface);
+}
+.revise-progress {
+  height: 6px;
+  border-radius: 99px;
+  background: var(--line);
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+.revise-progress > div {
+  height: 100%;
+  background: var(--cc, var(--st-confident));
+  transition: width 0.3s ease;
+}
+.revise-meta {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.revise-meta p {
+  margin: 0;
+  font-size: 13px;
+}
+.revise-blocks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.revise-block {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  padding: 12px 14px;
+}
+.revise-block.current {
+  border-color: var(--cc, var(--line-strong));
+  box-shadow: 0 0 0 1px var(--cc, var(--line-strong));
+}
+.revise-block.done {
+  opacity: 0.7;
+}
+.revise-block.skipped {
+  opacity: 0.45;
+}
+.revise-block.skipped .title {
+  text-decoration: line-through;
+}
+.revise-block-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.revise-block .title {
+  font-weight: 600;
+  font-size: 14.5px;
+}
+.revise-block .sub {
+  font-size: 12.5px;
+  color: var(--text-2);
+  margin-top: 2px;
+}
+.revise-block .done-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--st-confident);
+}
+.phase-chip {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 3px 8px;
+  border-radius: 99px;
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.phase-understand .phase-chip {
+  color: var(--st-learning);
+  border-color: color-mix(in oklab, var(--st-learning) 45%, transparent);
+}
+.phase-practice .phase-chip {
+  color: var(--st-reviewing);
+  border-color: color-mix(in oklab, var(--st-reviewing) 45%, transparent);
+}
+.phase-mistakes .phase-chip,
+.phase-final_review .phase-chip {
+  color: var(--st-confident);
+  border-color: color-mix(in oklab, var(--st-confident) 45%, transparent);
+}
+.revise-actions {
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.revise-break {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--text-3, var(--text-2));
+}
+.confidence-scale {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+.confidence-scale button {
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+  padding: 10px 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m, 10px);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 12px;
+}
+.confidence-scale button strong {
+  font-size: 17px;
+  color: var(--text);
+}
+.confidence-scale button.on {
+  border-color: var(--text-2);
+  background: var(--surface);
+  color: var(--text);
+}
+.plan-back {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text-2);
+  padding: 6px 2px 0;
+}
+.plan-back:hover {
+  color: var(--text);
+}
+@media (max-width: 560px) {
+  .revise-block-main {
+    flex-wrap: wrap;
+  }
+  .confidence-scale span {
+    font-size: 10.5px;
+  }
+}

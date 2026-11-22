@@ -6,7 +6,19 @@ import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import type { RetrievedSource } from "../shared/api";
 import { CURRICULUM_LABEL, PAPER_STATUS_LABEL, isPaperActive, type Grounding, type TutorMode } from "../shared/domain";
 import type { DB } from "./db/client";
-import { chapters, conversations, courses, documentPages, documents, messages, mistakes, papers, topics } from "./db/schema";
+import {
+  chapters,
+  conversations,
+  courses,
+  documentPages,
+  documents,
+  messages,
+  mistakes,
+  papers,
+  revisionBlocks,
+  revisionPlans,
+  topics,
+} from "./db/schema";
 import { searchChunks } from "./materials/store";
 import type { ChatTurn } from "./ai/types";
 
@@ -81,6 +93,40 @@ export function buildSystemPrompt(db: DB, conv: ConversationRow, mode: TutorMode
   if (conv.topicId) {
     const t = db.select({ title: topics.title }).from(topics).where(eq(topics.id, conv.topicId)).get();
     if (t) lines.push(`Current topic: ${t.title}.`);
+  }
+  if (course.curriculum === "sabis")
+    lines.push(
+      "SABIS is as important to this student as Cambridge. When setting questions, follow SABIS exam style — the format and difficulty grading of the student's SABIS course question documents (e.g. graded [G]/[T] questions) when excerpts show them — not Cambridge style.",
+    );
+  else
+    lines.push("When setting questions, follow Cambridge exam style for the active paper: command words, structure and mark allocations.");
+
+  // Exam Tomorrow: this conversation belongs to a block of a revision plan.
+  const block = conv.id
+    ? db
+        .select({ b: revisionBlocks, p: revisionPlans })
+        .from(revisionBlocks)
+        .innerJoin(revisionPlans, eq(revisionPlans.id, revisionBlocks.planId))
+        .where(eq(revisionBlocks.conversationId, conv.id))
+        .get()
+    : undefined;
+  if (block) {
+    const { b, p } = block;
+    const focus: Record<string, string> = {
+      understand:
+        "UNDERSTAND FIRST: teach for understanding, not answers. Start from what the student already knows, build the idea step by step, use one worked example, and check understanding with short questions before moving on. Don't drift into long question sets.",
+      practice: b.guided
+        ? "GUIDED PRACTICE: the student found this hard. Set one question at a time; let them attempt it; give the smallest useful hint only when asked; never show the full solution unless they ask for it."
+        : "INDEPENDENT PRACTICE: set exam-style questions one at a time. Let the student solve each on their own; hints only when asked; then mark their answer like an examiner and name any mistake.",
+      mistakes: "MISTAKE RETEST: go through the student's open mistakes one by one, asking a fresh question that tests each.",
+      final_review: "FINAL REVIEW: short mixed exam-style questions across all covered material; end with what to look at again tonight.",
+    };
+    lines.push(
+      "",
+      `EXAM TOMORROW SESSION: revising for "${p.title}" on ${p.examDate}. This block: ${b.label || "everything covered"} (about ${b.minutes} minutes).${p.goals ? ` Student's goals: ${p.goals.slice(0, 400)}` : ""}`,
+      focus[b.phase] ?? "",
+      "Keep it focused and time-aware; the student will rate their confidence when the block ends.",
+    );
   }
   lines.push("", MODE_INSTRUCTIONS[mode], "", SHARED_RULES);
 

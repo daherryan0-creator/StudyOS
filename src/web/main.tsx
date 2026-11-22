@@ -17,6 +17,7 @@ import { CoursePage } from "./pages/CoursePage";
 import { Dashboard } from "./pages/Dashboard";
 import { ExamsPage } from "./pages/ExamsPage";
 import { HistoryPage } from "./pages/HistoryPage";
+import { RevisionListPage, RevisionNewPage, RevisionPlanPage } from "./pages/RevisionPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { TopicPage } from "./pages/TopicPage";
 import { DocumentPage } from "./pages/DocumentPage";
@@ -55,6 +56,9 @@ const router = createBrowserRouter([
       { path: "/library", element: <LibraryPage /> },
       { path: "/library/:id", element: <DocumentPage /> },
       { path: "/mistakes", element: <MistakesPage /> },
+      { path: "/revise", element: <RevisionListPage /> },
+      { path: "/revise/new", element: <RevisionNewPage /> },
+      { path: "/revise/:id", element: <RevisionPlanPage /> },
       { path: "*", element: <NotFound /> },
     ],
   },

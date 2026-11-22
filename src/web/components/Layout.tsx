@@ -1,5 +1,6 @@
 import clsx from "clsx";
 import {
+  AlarmClock,
   CalendarClock,
   History,
   LayoutDashboard,
@@ -69,6 +70,9 @@ export function Layout() {
         <nav className="nav">
           <NavLink to="/" end className={navCls}>
             <LayoutDashboard size={16} /> Today
+          </NavLink>
+          <NavLink to="/revise" className={navCls}>
+            <AlarmClock size={16} /> Exam Tomorrow
           </NavLink>
           <NavLink to="/tutor" className={navCls}>
             <MessageSquareText size={16} /> AI tutor

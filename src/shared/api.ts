@@ -1,3 +1,4 @@
+import type { BlockStatus, RevisionPhase } from "./revision";
 /** Response shapes returned by the StudyOS JSON API (`/api/*`). */
 import type { CatalogModel } from "./models";
 import type {
@@ -393,3 +394,55 @@ export type TutorStreamEvent =
   | { type: "delta"; text: string }
   | { type: "done"; message: ChatMessage; mistakes: Mistake[] }
   | { type: "error"; error: string };
+
+// ---------------------------------------------------------------- Exam Tomorrow
+
+export interface RevisionBlock {
+  id: number;
+  position: number;
+  phase: RevisionPhase;
+  unitKey: string | null;
+  label: string;
+  chapterId: number | null;
+  topicId: number | null;
+  minutes: number;
+  status: BlockStatus;
+  reason: string;
+  guided: boolean;
+  confidence: number | null;
+  note: string;
+  conversationId: number | null;
+  completedAt: string | null;
+}
+
+export interface RevisionPlanSummary {
+  id: number;
+  course: CourseRef;
+  examId: number | null;
+  title: string;
+  examDate: string;
+  daysToExam: number;
+  minutesAvailable: number;
+  minutesLeft: number;
+  status: "active" | "finished";
+  blocksDone: number;
+  blocksTotal: number;
+  minutesDone: number;
+  minutesPlanned: number;
+  createdAt: string;
+}
+
+export interface RevisionPlan extends RevisionPlanSummary {
+  goals: string;
+  chapters: { id: number; title: string }[];
+  weakTopics: { id: number; title: string }[];
+  weakNotes: string[];
+  blocks: RevisionBlock[];
+}
+
+export interface RevisionStart {
+  conversationId: number;
+  /** Suggested first message (the student edits and sends it). */
+  draft: string;
+}
+

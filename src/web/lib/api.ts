@@ -31,9 +31,13 @@ import type {
   SessionWithRefs,
   StudySession,
   TopicDetail,
+  RevisionPlan,
+  RevisionPlanSummary,
+  RevisionStart,
 } from "@shared/api";
 import type { z } from "zod";
 import type {
+  revisionPlanCreateSchema,
   AiConsentScope,
   conversationCreateSchema,
   conversationUpdateSchema,
@@ -450,3 +454,27 @@ export const useUpdateMistake = () =>
     api.patch<Mistake>(`/mistakes/${id}`, v),
   );
 export const useDeleteMistake = () => useApiMutation((id: number) => api.del(`/mistakes/${id}`));
+
+// ------------------------------------------------------------ Exam Tomorrow
+export const useRevisionPlans = () =>
+  useQuery({ queryKey: ["revision-plans"], queryFn: () => api.get<RevisionPlanSummary[]>("/revision/plans") });
+export const useRevisionPlan = (id: number) =>
+  useQuery({
+    queryKey: ["revision-plan", id],
+    queryFn: () => api.get<RevisionPlan>(`/revision/plans/${id}`),
+    enabled: Number.isFinite(id),
+  });
+export const useCreateRevisionPlan = () =>
+  useApiMutation((v: In<typeof revisionPlanCreateSchema>) => api.post<RevisionPlan>("/revision/plans", v));
+export const useStartBlock = () => useApiMutation((id: number) => api.post<RevisionStart>(`/revision/blocks/${id}/start`));
+export const useCompleteBlock = () =>
+  useApiMutation(({ id, ...v }: { id: number; confidence: number; minutesSpent?: number; note?: string }) =>
+    api.post<RevisionPlan>(`/revision/blocks/${id}/complete`, v),
+  );
+export const useSkipBlock = () => useApiMutation((id: number) => api.post<RevisionPlan>(`/revision/blocks/${id}/skip`));
+export const useSetTimeLeft = () =>
+  useApiMutation(({ id, hoursLeft }: { id: number; hoursLeft: number }) =>
+    api.put<RevisionPlan>(`/revision/plans/${id}/time`, { hoursLeft }),
+  );
+export const useDeleteRevisionPlan = () => useApiMutation((id: number) => api.del(`/revision/plans/${id}`));
+
