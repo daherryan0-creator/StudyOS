@@ -315,7 +315,7 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
     const id = idParam(c.req.param("id"));
     if (!db.select({ id: documents.id }).from(documents).where(eq(documents.id, id)).get()) notFound("Document");
     const pages: DocumentPage[] = db
-      .select({ page: documentPages.page, text: documentPages.text, origin: documentPages.origin, confidence: documentPages.confidence })
+      .select({ page: documentPages.page, text: documentPages.text, origin: documentPages.origin, confidence: documentPages.confidence, label: documentPages.label, section: documentPages.section })
       .from(documentPages)
       .where(eq(documentPages.documentId, id))
       .orderBy(asc(documentPages.page))

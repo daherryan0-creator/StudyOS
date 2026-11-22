@@ -3162,3 +3162,9 @@ mark {
     flex-wrap: wrap;
   }
 }
+
+/* SABIS e-book: the page as published, beside its extracted text */
+.ebook-view { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+.ebook-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
+.ebook-bar form { margin: 0; }
+.ebook-frame { width: 100%; height: min(1000px, 85vh); border: 1px solid var(--line); border-radius: 8px; background: #fff; }

@@ -275,6 +275,10 @@ export interface EbookStats {
   sections: { section: string; pages: number; firstLabel: string }[];
   /** Gaps in the reading order (pages never captured). */
   missingSeqs: number[];
+  /** Printed page numbers absent from an otherwise continuous run (a page the capture skipped). */
+  missingLabels: string[];
+  /** Printed page numbers stored more than once (a page captured twice under different positions). */
+  duplicateLabels: string[];
 }
 
 export function ebookStats(db: DB, documentId: number): EbookStats {
@@ -304,7 +308,24 @@ export function ebookStats(db: DB, documentId: number): EbookStats {
     flaggedPages: rows.filter((r) => (r.confidence ?? 1) < 0.6).map((r) => ({ seq: r.seq, label: r.label, confidence: r.confidence ?? 0 })),
     sections: [...sections].map(([section, v]) => ({ section, ...v })),
     missingSeqs: Array.from({ length: max }, (_, i) => i + 1).filter((n) => !have.has(n)),
+    ...labelContinuity(rows.map((r) => r.label)),
   };
+}
+
+/**
+ * Printed page numbers come in runs (901–906, 1–249, 1001–1096…). Inside a run every number should
+ * appear once; a small hole means a skipped page. Large jumps start a new run and aren't holes.
+ */
+export function labelContinuity(labels: string[]) {
+  const seen = new Map<string, number>();
+  for (const l of labels) seen.set(l, (seen.get(l) ?? 0) + 1);
+  const nums = [...new Set(labels.map(Number).filter((n) => Number.isInteger(n)))].sort((a, b) => a - b);
+  const missingLabels: string[] = [];
+  for (let i = 1; i < nums.length; i++) {
+    const gap = nums[i]! - nums[i - 1]!;
+    if (gap > 1 && gap < 10) for (let n = nums[i - 1]! + 1; n < nums[i]!; n++) missingLabels.push(String(n));
+  }
+  return { missingLabels, duplicateLabels: [...seen].filter(([l, n]) => l && n > 1).map(([l]) => l) };
 }
 
 /** Page labels, sections and origins for the pages of some documents. */

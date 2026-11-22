@@ -237,6 +237,10 @@ export interface DocumentPage {
   confidence: number | null;
   /** True when the page has no usable text or was machine-read unreliably. */
   needsCheck: boolean;
+  /** Printed page number (e-books: the book's own label, e.g. "71" or "1001"); null when unknown. */
+  label?: string | null;
+  /** Book section, e.g. "Textbook · Chapter 2" (e-books). */
+  section?: string | null;
 }
 
 export interface SearchResult {

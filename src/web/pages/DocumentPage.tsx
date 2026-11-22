@@ -2,7 +2,7 @@ import { ChevronRight, MessageSquareText, Pencil, ScanText, Sparkles, Trash2 } f
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import type { ConsentRequired } from "@shared/api";
+import type { ConsentRequired, DocumentPage as DocumentPageText } from "@shared/api";
 import { CURRICULUM_LABEL, DOCUMENT_KINDS, DOCUMENT_KIND_LABEL, type DocumentKind } from "@shared/domain";
 import { Markdown } from "../components/Markdown";
 import { PdfViewer, type PdfViewerHandle } from "../components/PdfViewer";
@@ -66,6 +66,7 @@ export function DocumentPage() {
 
   const isPdf = doc.mime === "application/pdf";
   const isImage = doc.mime.startsWith("image/");
+  const isEbook = doc.mime === "text/x-sabis-ebook";
   const text = current?.text ?? "";
 
   const transcribe = async () => {
@@ -234,7 +235,8 @@ export function DocumentPage() {
               <img src={doc.fileUrl} alt={doc.title} />
             </div>
           )}
-          {!isPdf && !isImage && (
+          {isEbook && <EbookPageView documentId={doc.id} page={page} pageCount={doc.pageCount} pages={pages} onPage={setPage} />}
+          {!isPdf && !isImage && !isEbook && (
             <div className="panel panel-pad">
               <Markdown source={text || "_Empty_"} />
             </div>
@@ -243,7 +245,7 @@ export function DocumentPage() {
 
         <aside className="side-card page-text">
           <h3>
-            {doc.pageCount > 1 ? `Page ${page} text` : "Text"}
+            {isEbook && current?.label ? `Book p. ${current.label} · extracted text` : doc.pageCount > 1 ? `Page ${page} text` : "Text"}
             {current && current.text && (
               <span className="faint" style={{ fontWeight: 400, fontSize: 12 }}>
                 {ORIGIN_LABEL[current.origin]}
@@ -366,6 +368,67 @@ export function DocumentPage() {
           })
         }
       />
+    </div>
+  );
+}
+
+/**
+ * SABIS e-book page as published (its own layout, fonts, diagrams and notation), shown next to the
+ * extracted text so every symbol can be checked against the original.
+ */
+function EbookPageView({
+  documentId,
+  page,
+  pageCount,
+  pages,
+  onPage,
+}: {
+  documentId: number;
+  page: number;
+  pageCount: number;
+  pages: DocumentPageText[] | undefined;
+  onPage: (p: number) => void;
+}) {
+  const current = pages?.find((p) => p.page === page);
+  const [goto, setGoto] = useState("");
+  const jump = () => {
+    const hit = pages?.find((p) => p.label === goto.trim());
+    if (hit) onPage(hit.page);
+    setGoto("");
+  };
+  return (
+    <div className="panel ebook-view">
+      <div className="ebook-bar">
+        <button className="btn ghost" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+          ‹ Prev
+        </button>
+        <span>
+          <strong>{current?.label ? `Book p. ${current.label}` : `Page ${page}`}</strong>
+          {current?.section && <span className="faint"> · {current.section}</span>}
+          <span className="faint"> · {page} of {pageCount}</span>
+        </span>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            jump();
+          }}
+        >
+          <input className="input" style={{ width: 90 }} placeholder="Book p." value={goto} onChange={(e) => setGoto(e.target.value)} aria-label="Go to book page" />
+        </form>
+        <button className="btn ghost" disabled={page >= pageCount} onClick={() => onPage(page + 1)}>
+          Next ›
+        </button>
+      </div>
+      <iframe
+        key={page}
+        className="ebook-frame"
+        title={`Original page ${current?.label ?? page}`}
+        src={`/api/ebooks/${documentId}/pages/${page}/view`}
+        sandbox="allow-same-origin"
+      />
+      <a className="faint" href={`/api/ebooks/${documentId}/pages/${page}/image`} target="_blank" rel="noreferrer">
+        Open the page image (diagrams and graphs)
+      </a>
     </div>
   );
 }

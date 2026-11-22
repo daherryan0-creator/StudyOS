@@ -7,7 +7,7 @@ import { createApp } from "../src/server/app";
 import { openDatabase } from "../src/server/db/client";
 import { seedIfEmpty } from "../src/server/db/seed";
 import { formatSourcesBlock, retrieveSources } from "../src/server/tutor";
-import { decodeGlyphTokens } from "../src/server/routes/ebooks";
+import { decodeGlyphTokens, labelContinuity } from "../src/server/routes/ebooks";
 
 const SABIS = "https://master-cms.sabis.net";
 const dirs: string[] = [];
@@ -177,5 +177,16 @@ describe("e-book capture", () => {
     expect(view.headers.get("content-security-policy")).toMatch(/script-src 'none'/);
     expect(html).not.toMatch(/<script/);
     expect(html).toContain(`/api/ebooks/${r.data.documentId}/pages/1/image`);
+  });
+
+  it("finds skipped and doubled printed pages inside a run, but not between runs", () => {
+    expect(labelContinuity(["901", "902", "1", "2", "4", "5", "1001", "1002", "1002"])).toEqual({ missingLabels: ["3"], duplicateLabels: ["1002"] });
+  });
+
+  it("lists each page's printed number and section for the side-by-side viewer", async () => {
+    const { data } = await call<{ token: string }>("POST", "/ebooks/session");
+    const id = await capture(data.token);
+    const pages = (await call<{ page: number; label: string; section: string }[]>("GET", `/documents/${id}/pages`)).data;
+    expect(pages[1]).toMatchObject({ page: 2, label: "1", section: "Textbook · Chapter 1" });
   });
 });
