@@ -98,7 +98,9 @@ describe("symbolic answers", () => {
   });
 
   it("compares expressions with a reference: equivalent forms pass, others are flagged unless from an answer key", () => {
-    expect(verifyAnswer("2sin(x)cos(x)", tutor({ kind: "expression", value: "sin(2x)" })).verdict).toBe("correct");
+    // Equivalent to an unchecked AI reference: flagged, never automatically correct.
+    expect(verifyAnswer("2sin(x)cos(x)", tutor({ kind: "expression", value: "sin(2x)" })).verdict).toBe("review");
+    expect(verifyAnswer("2sin(x)cos(x)", key({ kind: "expression", value: "sin(2x)" })).verdict).toBe("correct");
     expect(verifyAnswer("2sin(x)", tutor({ kind: "expression", value: "sin(2x)" })).verdict).toBe("review");
     expect(verifyAnswer("2sin(x)", key({ kind: "expression", value: "sin(2x)" })).verdict).toBe("incorrect");
   });
@@ -114,6 +116,37 @@ describe("solutions of equations", () => {
     const r = verifyAnswer("x = 2", ref);
     expect(r.verdict).toBe("review");
     expect(r.reasons[0]).toMatch(/missing/);
+  });
+});
+
+describe("caution with AI references", () => {
+  it("never marks correct against an unchecked tutor reference", () => {
+    const r = verifyAnswer("7.69 km/s", tutor({ value: "7.69 km/s", sf: 3 }));
+    expect(r.verdict).toBe("review");
+    expect(r.reasons[0]).toMatch(/didn't give a calculation/);
+    expect(verifyAnswer("x = 2, x = -3", tutor({ kind: "roots", value: "2, -3" })).verdict).toBe("review");
+    expect(verifyAnswer("x = 2, x = -3", tutor({ kind: "roots", value: "2, -3", check: "equation: x^2 + x - 6 = 0" })).verdict).toBe("correct");
+  });
+
+  it("guides written answers with marking points but never marks them", () => {
+    const def = tutor({
+      kind: "text",
+      value: "work done per unit mass bringing a small mass from infinity",
+      points: ["work done per unit mass", "from infinity to the point"],
+    });
+    const r = verifyAnswer("The work done per unit mass to bring a small test mass to the point", def);
+    expect(r.verdict).toBe("review");
+    expect(r.reasons.join(" ")).toMatch(/Seems to mention: work done per unit mass/);
+    expect(r.reasons.join(" ")).toMatch(/Check you've covered: from infinity/);
+    expect(r.reasons.join(" ")).toMatch(/not official marking/);
+  });
+});
+
+describe("chemistry notation", () => {
+  it("reads M, dm3 and cm3 shorthand", () => {
+    expect(verifyAnswer("0.100 M", key({ value: "0.100 mol dm^-3" })).verdict).toBe("correct");
+    expect(verifyAnswer("25.0 cm3", key({ value: "0.0250 dm3" })).verdict).toBe("correct");
+    expect(verifyAnswer("2.50 MJ", key({ value: "2500 kJ" })).verdict).toBe("correct");
   });
 });
 
@@ -141,7 +174,9 @@ describe("text answers and overall verdicts", () => {
     const c = (verdict: "correct" | "incorrect" | "review") => ({ part: "", verdict, reasons: [], referenceChecked: true });
     expect(overallVerdict([c("correct"), c("correct")])).toBe("correct");
     expect(overallVerdict([c("correct"), c("review")])).toBe("review");
-    expect(overallVerdict([c("review"), c("incorrect")])).toBe("incorrect");
+    expect(overallVerdict([c("review"), c("incorrect")])).toBe("review"); // the reviewed part may be right
+    expect(overallVerdict([c("correct"), c("incorrect")])).toBe("review"); // partial credit: the student's call
+    expect(overallVerdict([c("incorrect"), c("incorrect")])).toBe("incorrect");
     expect(overallVerdict([])).toBe("review");
   });
 });

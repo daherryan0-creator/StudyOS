@@ -19,6 +19,8 @@
 import { all, create, type MathNode, type Unit } from "mathjs";
 
 const math = create(all!, { number: "number" });
+// Chemistry: "M" is mol dm^-3 (prefixed units like MJ still mean mega-).
+math.createUnit("M", "1 mol/dm^3");
 
 export type ReferenceKind = "numeric" | "expression" | "roots" | "text";
 export interface ReferenceAnswer {
@@ -32,6 +34,8 @@ export interface ReferenceAnswer {
   variable?: string;
   /** Significant figures the reference is quoted to (numeric). */
   sf?: number;
+  /** Marking points for written answers (definitions, explanations, methods), e.g. ["work done per unit mass", "from infinity"]. */
+  points?: string[];
   /** Who supplied it: the tutor (model output) or the student (answer key / mark scheme). */
   source: "tutor" | "student";
 }
@@ -89,6 +93,7 @@ export function normalize(input: string): string {
     .replace(/°/g, " deg")
     .replace(/([⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g, (m) => "^" + [...m].map((c) => SUP[c]).join(""));
   s = s.replace(/(\d)\s*[xX]\s*10\s*\^/g, "$1*10^"); // 7.7 x 10^3
+  s = s.replace(/\b(dm|cm|mm|km|m)([23])\b/g, "$1^$2"); // dm3, cm3, m2 (unit shorthand)
   s = s.replace(/\bln\s*\(/g, "log("); // natural log
   return s.replace(/\s+/g, " ").trim();
 }
@@ -275,13 +280,13 @@ function checkNumeric(student: string, ref: ReferenceAnswer): PartCheck {
     reasons.push("Your answer matches that reference, but since the reference is doubtful, check it against the working.");
     return out("review", false);
   }
-  reasons.push(
-    ref.source === "student"
-      ? "Matches your answer key."
-      : checked
-        ? "Matches the reference, whose calculation was checked."
-        : "Matches the tutor's reference answer (its working wasn't independently checked).",
-  );
+  if (!checked) {
+    reasons.push(
+      "Matches the tutor's answer, but the tutor didn't give a calculation StudyOS could re-check, so confirm it against the working or a mark scheme.",
+    );
+    return out("review", false);
+  }
+  reasons.push(ref.source === "student" ? "Matches your answer key." : "Matches the reference, whose calculation was re-checked.");
   return out("correct", checked);
 }
 
@@ -340,7 +345,7 @@ function equivalent(a: MathNode, b: MathNode, variable: string, uptoConstant = f
       /* outside the domain: skip this point */
     }
   }
-  if (diffs.length < 5) return null;
+  if (diffs.length < 6) return null; // too few points in the domain to be sure
   if (!uptoConstant) return true;
   const c = diffs[0]!;
   return diffs.every((d) => Math.abs(d - c) <= 1e-7 * Math.max(1, Math.abs(c)));
@@ -393,7 +398,11 @@ function checkExpression(student: string, ref: ReferenceAnswer): PartCheck {
     return out("review", checked);
   }
   if (eq) {
-    reasons.push(checked ? "Equivalent to your answer key." : "Equivalent to the tutor's reference (not independently checked).");
+    if (!checked) {
+      reasons.push("Equivalent to the tutor's answer, but that answer couldn't be independently checked: confirm it against the working.");
+      return out("review", false);
+    }
+    reasons.push("Equivalent to your answer key.");
     return out("correct", checked);
   }
   reasons.push("Not equivalent to the reference expression.");
@@ -460,8 +469,12 @@ function checkRoots(student: string, ref: ReferenceAnswer): PartCheck {
     const missing = rvals.filter((r) => !svals.some((s) => close(s, r)));
     const extra = svals.filter((s) => !rvals.some((r) => close(s, r)));
     if (!missing.length && !extra.length) {
-      reasons.push(satisfy ? "Checked by substitution, and you found every solution." : "Matches the reference values.");
-      return out("correct", refChecked);
+      if (!refChecked) {
+        reasons.push("Matches the tutor's values, but they couldn't be checked by substitution: confirm against the working.");
+        return out("review", false);
+      }
+      reasons.push(satisfy ? "Checked by substitution, and you found every solution." : "Matches your answer key.");
+      return out("correct", true);
     }
     if (satisfy && missing.length && !extra.length) {
       reasons.push(`Your values are right, but ${missing.length} solution${missing.length > 1 ? "s are" : " is"} missing (check the range, or a factor you divided by).`);
@@ -491,6 +504,36 @@ export function detectKind(value: string): ReferenceKind {
   return symbols.every((n) => n.length === 1 || KNOWN.has(n)) ? "expression" : "text";
 }
 
+const STOP = new Set("the a an of to in on at by for from and or is are be it its this that with as which per into when".split(" "));
+const stems = (t: string) =>
+  new Set(
+    t
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length > 2 && !STOP.has(w))
+      .map((w) => w.slice(0, 5)),
+  );
+
+/** Which marking points a written answer seems to mention. A guide for the student, never a mark. */
+export function writtenAnswerReasons(student: string, ref: ReferenceAnswer): string[] {
+  const out = ["Written answers (definitions, explanations, methods) aren't marked automatically: compare with the model answer or mark scheme."];
+  const points = (ref.points ?? []).map((p) => p.trim()).filter(Boolean);
+  if (!points.length) return out;
+  const have = stems(student);
+  const covered: string[] = [];
+  const missing: string[] = [];
+  for (const p of points) {
+    const need = [...stems(p)];
+    const hit = need.filter((w) => have.has(w)).length;
+    (need.length && hit / need.length >= 0.67 ? covered : missing).push(p);
+  }
+  if (covered.length) out.push(`Seems to mention: ${covered.join("; ")}.`);
+  if (missing.length) out.push(`Check you've covered: ${missing.join("; ")}.`);
+  out.push("This is a word-match guide only, not official marking.");
+  return out;
+}
+
 /** Verify one part. Never throws: anything unexpected becomes "review". */
 export function verifyAnswer(student: string, ref: ReferenceAnswer): PartCheck {
   try {
@@ -498,22 +541,20 @@ export function verifyAnswer(student: string, ref: ReferenceAnswer): PartCheck {
     if (ref.kind === "numeric") return checkNumeric(student, ref);
     if (ref.kind === "expression") return checkExpression(student, ref);
     if (ref.kind === "roots") return checkRoots(student, ref);
-    return {
-      part: ref.part,
-      verdict: "review",
-      reasons: ["Written answers can't be checked by calculation: compare with the model answer or mark scheme."],
-      referenceChecked: false,
-    };
+    return { part: ref.part, verdict: "review", reasons: writtenAnswerReasons(student, ref), referenceChecked: false };
   } catch {
     return { part: ref.part, verdict: "review", reasons: ["Something went wrong checking this answer, so it needs checking by eye."], referenceChecked: false };
   }
 }
 
-/** Every part correct → correct; any part definitely incorrect → incorrect; otherwise review. */
+/**
+ * Every part correct → correct; every part definitely incorrect → incorrect; anything else
+ * (partly right, or a part waiting for review) → review: partial credit is the student's call.
+ */
 export function overallVerdict(checks: PartCheck[]): Verdict {
   if (!checks.length) return "review";
   if (checks.every((c) => c.verdict === "correct")) return "correct";
-  if (checks.some((c) => c.verdict === "incorrect")) return "incorrect";
+  if (checks.every((c) => c.verdict === "incorrect")) return "incorrect";
   return "review";
 }
 
@@ -538,6 +579,7 @@ export function extractReferenceTags(text: string): { content: string; refs: Ref
         check: a.check?.slice(0, 500),
         variable: (a.var ?? a.variable)?.slice(0, 12) || undefined,
         sf: Number.isInteger(sf) && sf > 0 && sf < 10 ? sf : undefined,
+        points: a.points ? a.points.split(";").map((x) => x.trim()).filter(Boolean).slice(0, 8) : undefined,
         source: "tutor",
       });
     }

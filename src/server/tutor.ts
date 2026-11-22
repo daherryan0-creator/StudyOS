@@ -161,7 +161,7 @@ export function buildSystemPrompt(db: DB, conv: ConversationRow, mode: TutorMode
       '<answer part="a" kind="numeric" value="7.69 km/s" sf="3" check="expr: sqrt(9.81 m/s^2 * (6400 km)^2 / (6800 km))"/>  (check = the calculation from the given data with units, so StudyOS can confirm your arithmetic)',
       '<answer part="b" kind="expression" var="x" value="3x^2 cos(x^3)" check="derivative: sin(x^3)"/>  (for integrals: check="integral: f")',
       '<answer part="c" kind="roots" var="x" value="2, -3" check="equation: x^2 + x - 6 = 0"/>',
-      '<answer part="d" kind="text" value="one-line model answer"/>  (explanations; checked by the student, not automatically)',
+      '<answer part="d" kind="text" value="one-line model answer" points="marking point 1; marking point 2"/>  (definitions, explanations, methods: list the marking points; the student checks these, nothing is auto-marked)',
       "Use plain calculator syntax inside tags (sqrt, ^, *, e.g. 6.67e-11), SI or the question's units, and an empty part (part=\"\") for a single-part question.",
     );
   }

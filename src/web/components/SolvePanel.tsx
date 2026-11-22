@@ -263,6 +263,11 @@ function CheckedPanel({ attempt }: { attempt: SolveAttempt }) {
       </ul>
       {attempt.status === "review" ? (
         <>
+          {attempt.verification.some((c) => c.verdict === "correct") && attempt.verification.some((c) => c.verdict !== "correct") && (
+            <p style={{ fontSize: 13, margin: "4px 0" }}>
+              <strong>Partly correct.</strong> StudyOS doesn't award partial marks: decide whether this counts as solved.
+            </p>
+          )}
           <p className="faint" style={{ fontSize: 13 }}>
             Compare with the working or the mark scheme (ask the tutor if you're unsure), then decide. Nothing counts until you do.
           </p>
