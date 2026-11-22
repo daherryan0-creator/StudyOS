@@ -182,8 +182,21 @@ export function registerSolveRoutes(app: Hono, ctx: RouteContext) {
         .run();
       retest = { result: r.lastResult, resolved: r.resolve, sameDay: r.sameDay, nextReviewOn: r.nextReviewOn };
     } else {
-      const subject = (a.topicId && db.select({ t: topics.title }).from(topics).where(eq(topics.id, a.topicId)).get()?.t) || "";
-      const entry = mistakeFromSolve({ outcome, note, problem: a.problem, subject });
+      const subject =
+        (a.topicId && db.select({ t: topics.title }).from(topics).where(eq(topics.id, a.topicId)).get()?.t) ||
+        (a.chapterId && db.select({ t: chapters.title }).from(chapters).where(eq(chapters.id, a.chapterId)).get()?.t) ||
+        "";
+      // If the tutor already pinned down the misconception in this conversation, that precise entry is
+      // what to retest: don't add a vague duplicate (unless the student wrote their own note).
+      const pinned = a.conversationId
+        ? db
+            .select({ id: mistakes.id })
+            .from(mistakes)
+            .where(and(eq(mistakes.conversationId, a.conversationId), eq(mistakes.origin, "tutor"), eq(mistakes.status, "open")))
+            .get()
+        : undefined;
+      const entry = pinned && !note.trim() ? null : mistakeFromSolve({ outcome, note, problem: a.problem, subject });
+      if (pinned && !entry) loggedMistakeId = pinned.id;
       if (entry) {
         const key = mistakeKey(entry.summary);
         const same = db

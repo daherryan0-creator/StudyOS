@@ -155,6 +155,22 @@ describe("guided solving workflow", () => {
     expect((await topic()).status).toBe("learning");
   });
 
+  it("doesn't add a vague notebook entry when the tutor already logged the precise misconception", async () => {
+    const r = await generated();
+    script = 'The first wrong step is using the height as r.\n<mistake topic="Orbits">You use the height above the surface instead of the distance from the centre.</mistake>';
+    await call("POST", `/conversations/${r.conversationId}/messages`, { content: "Check: v = 8.00e3 m/s", check: true });
+    const f = (await call<SolveFinish>("POST", `/solve/${r.attempt.id}/submit`, { answers: { "": "31.4 km/s" } })).data;
+    const all = await mistakes();
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ origin: "tutor", id: f.loggedMistakeId });
+    // Without a topic, a generic entry names the chapter.
+    script = WITH_REF;
+    const g = await call<SolveStart>("POST", "/solve", { courseId: 7, chapterId: (await call<CourseDetail>("GET", "/courses/7")).data.chapters[1]!.id, source: "generated" });
+    await call("POST", `/conversations/${g.data.conversationId}/messages`, { content: g.data.draft });
+    const f2 = (await call<SolveFinish>("POST", `/solve/${g.data.attempt.id}/submit`, { answers: { "": "31.4 km/s" } })).data;
+    expect((await mistakes()).find((m) => m.id === f2.loggedMistakeId)?.summary).toMatch(/^Incorrect answer: an original question on (?!this topic)/);
+  });
+
   it("uncertain checks wait for the student's review with no consequences until then", async () => {
     script = QUESTION; // the tutor recorded no reference
     const r = await generated();
