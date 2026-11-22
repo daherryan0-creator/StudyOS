@@ -25,6 +25,7 @@ import { LibraryPage } from "./pages/LibraryPage";
 import { MistakesPage } from "./pages/MistakesPage";
 import { NotePage, NotesListPage } from "./pages/NotesPage";
 import { CardsPage } from "./pages/CardsPage";
+import { SolvePage } from "./pages/SolvePage";
 import { TutorPage } from "./pages/TutorPage";
 
 applyTheme(getThemePref());
@@ -72,6 +73,7 @@ const router = createBrowserRouter([
       { path: "/notes", element: <NotesListPage /> },
       { path: "/notes/:id", element: <NotePage /> },
       { path: "/cards", element: <CardsPage /> },
+      { path: "/solve", element: <SolvePage /> },
       { path: "*", element: <NotFound /> },
     ],
   },

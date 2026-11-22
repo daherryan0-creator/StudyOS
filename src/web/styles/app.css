@@ -3028,3 +3028,57 @@ mark {
     gap: 6px;
   }
 }
+
+/* ---------------------------------------------------------------- guided solving */
+.solve-form {
+  display: grid;
+  gap: 12px;
+}
+.solve-place {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.solve-place .select {
+  width: 100%;
+}
+@media (max-width: 640px) {
+  .solve-place {
+    grid-template-columns: 1fr;
+  }
+}
+.solve-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: 13px;
+}
+.solve-panel.done span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.solve-steps {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.solve-step {
+  width: 18px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line-strong);
+}
+.solve-step.used {
+  background: var(--st-reviewing);
+}
+.solve-steps .faint {
+  margin-left: 6px;
+}

@@ -17,6 +17,7 @@ import {
   papers,
   revisionBlocks,
   revisionPlans,
+  solveAttempts,
   topics,
 } from "./db/schema";
 import { searchChunks } from "./materials/store";
@@ -138,6 +139,21 @@ export function buildSystemPrompt(db: DB, conv: ConversationRow, mode: TutorMode
       `EXAM TOMORROW SESSION: revising for "${p.title}" on ${p.examDate}. This block: ${b.label || "everything covered"} (about ${b.minutes} minutes).${p.goals ? ` Student's goals: ${p.goals.slice(0, 400)}` : ""}`,
       focus[b.phase] ?? "",
       "Keep it focused and time-aware; the student will rate their confidence when the block ends.",
+    );
+  }
+  // Guided Solve: this conversation is one structured problem attempt.
+  const attempt = conv.id
+    ? db.select().from(solveAttempts).where(eq(solveAttempts.conversationId, conv.id)).get()
+    : undefined;
+  if (attempt && attempt.status === "active") {
+    lines.push(
+      "",
+      "GUIDED SOLVE SESSION: the student is working through ONE problem on their own and asks for help in steps.",
+      attempt.source === "generated"
+        ? "First, set ONE original exam-style question for the current topic, in this course's exam style (with mark allocations where the course uses them). Never copy a real past-paper or textbook question. Then stop and wait for the student's attempt: no hints, method or answer until they ask."
+        : "The student's own problem is in their first message. Don't solve it or hint until they ask.",
+      "A student message may start with [HINT LEVEL n] and an instruction: give exactly that level of help and nothing beyond it. Without such a marker, respond to what they wrote (check working, answer a question) without revealing the next steps.",
+      "When they ask for their working to be checked: say clearly whether it is correct; if not, point to the FIRST wrong step and why, without fixing it.",
     );
   }
   lines.push("", MODE_INSTRUCTIONS[mode], "", SHARED_RULES);

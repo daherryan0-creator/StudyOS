@@ -26,6 +26,8 @@ import {
   type TutorMode,
 } from "@shared/domain";
 import { Markdown, withCitationLinks } from "../components/Markdown";
+import { SolvePanel } from "../components/SolvePanel";
+import { checkMessage, hintMessage, type HintLevel } from "@shared/solve";
 import { ConsentDialog } from "../components/materials";
 import { CurriculumBadge, ErrorState, Loading, Menu, Modal, Spinner, errorMessage, useToast } from "../components/ui";
 import {
@@ -34,6 +36,7 @@ import {
   uploadDocuments,
   useAiStatus,
   useConversation,
+  useSolveForConversation,
   useConversations,
   useCourses,
   useCreateConversation,
@@ -270,6 +273,7 @@ function ChatView({ id, initialDraft }: { id: number; initialDraft: string }) {
   const toast = useToast();
   const navigate = useNavigate();
   const [draft, setDraft] = useState(initialDraft);
+  const solve = useSolveForConversation(id).data ?? null;
   const [attachments, setAttachments] = useState<{ id: number; title: string; url: string }[]>([]);
   const [uploading, setUploading] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -286,7 +290,7 @@ function ChatView({ id, initialDraft }: { id: number; initialDraft: string }) {
     bottom.current?.scrollIntoView({ block: "end" });
   }, [conv?.messages.length, pending?.text]);
 
-  const send = async (content: string, opts: { revealSolution?: boolean } = {}) => {
+  const send = async (content: string, opts: { revealSolution?: boolean; hintLevel?: HintLevel; check?: boolean } = {}) => {
     if (!conv || pending || !content.trim()) return;
     const imageIds = attachments.map((a) => a.id);
     const controller = new AbortController();
@@ -294,7 +298,13 @@ function ChatView({ id, initialDraft }: { id: number; initialDraft: string }) {
     try {
       await streamTutorReply(
         conv.id,
-        { content, imageDocumentIds: imageIds.length ? imageIds : undefined, revealSolution: opts.revealSolution },
+        {
+          content,
+          imageDocumentIds: imageIds.length ? imageIds : undefined,
+          revealSolution: opts.revealSolution,
+          hintLevel: opts.hintLevel,
+          check: opts.check,
+        },
         (ev) => {
           if (ev.type === "start") {
             setDraft("");
@@ -319,6 +329,7 @@ function ChatView({ id, initialDraft }: { id: number; initialDraft: string }) {
       await qc.invalidateQueries({ queryKey: ["conversation", id] });
       await qc.invalidateQueries({ queryKey: ["conversations"] });
       await qc.invalidateQueries({ queryKey: ["mistakes"] });
+      await qc.invalidateQueries({ queryKey: ["solve-conv", id] });
       setPending(null);
     }
   };
@@ -483,6 +494,16 @@ function ChatView({ id, initialDraft }: { id: number; initialDraft: string }) {
         </div>
       ) : null}
 
+      {solve && (
+        <SolvePanel
+          attempt={solve}
+          busy={!!pending}
+          hasMessages={conv.messages.length > 0}
+          draft={draft}
+          onHint={(level) => void send(hintMessage(level, draft), { hintLevel: level })}
+          onCheck={() => void send(checkMessage(draft), { check: true })}
+        />
+      )}
       <form
         className="composer"
         onSubmit={(e) => {
@@ -547,7 +568,7 @@ function ChatView({ id, initialDraft }: { id: number; initialDraft: string }) {
                 e.target.value = "";
               }}
             />
-            {conv.mode === "guided" && conv.messages.length > 0 && (
+            {conv.mode === "guided" && conv.messages.length > 0 && solve?.status !== "active" && (
               <button
                 type="button"
                 className="btn ghost small"

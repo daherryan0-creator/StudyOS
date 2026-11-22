@@ -4,6 +4,7 @@ import {
   CalendarClock,
   History,
   Layers,
+  Lightbulb,
   NotebookText,
   LayoutDashboard,
   Library,
@@ -79,6 +80,9 @@ export function Layout() {
           </NavLink>
           <NavLink to="/tutor" className={navCls}>
             <MessageSquareText size={16} /> AI tutor
+          </NavLink>
+          <NavLink to="/solve" className={navCls}>
+            <Lightbulb size={16} /> Guided solving
           </NavLink>
           <NavLink to="/notes" className={navCls}>
             <NotebookText size={16} /> Revision notes

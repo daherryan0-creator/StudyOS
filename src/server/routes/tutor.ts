@@ -25,7 +25,8 @@ import {
 import { CHATGPT_USAGE_URL, PAID_API_PROVIDERS, costOf } from "../../shared/models";
 import { z } from "zod";
 import type { DB } from "../db/client";
-import { chapters, conversations, courses, documents, messages, mistakes, topics } from "../db/schema";
+import { chapters, conversations, courses, documents, messages, mistakes, solveAttempts, topics } from "../db/schema";
+import { HINT_INSTRUCTION } from "../../shared/solve";
 import { body, idParam, notFound, type RouteContext } from "../http";
 import { USAGE_LIMIT_CODE } from "../ai/chatgpt/connection";
 import {
@@ -410,8 +411,27 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
       .run();
 
     const sourcesBlock = formatSourcesBlock(retrieved.sources, retrieved.texts);
+    // Guided Solve: record the hint level / check on the attempt and tell the tutor how much to give.
+    const attempt = db
+      .select()
+      .from(solveAttempts)
+      .where(and(eq(solveAttempts.conversationId, conv.id), eq(solveAttempts.status, "active")))
+      .get();
+    const level = attempt ? input.hintLevel : undefined;
+    if (attempt && (level || input.check)) {
+      db.update(solveAttempts)
+        .set({
+          highestHint: Math.max(attempt.highestHint, level ?? 0),
+          hints: attempt.hints + (level ? 1 : 0),
+          checks: attempt.checks + (input.check ? 1 : 0),
+          updatedAt: stamp,
+        })
+        .where(eq(solveAttempts.id, attempt.id))
+        .run();
+    }
     const studentText =
-      (input.revealSolution ? "[REVEAL_FULL_SOLUTION] " : "") +
+      (level ? `[HINT LEVEL ${level}] ${HINT_INSTRUCTION[level]}\n\n` : "") +
+      (input.revealSolution || level === 4 ? "[REVEAL_FULL_SOLUTION] " : "") +
       input.content +
       (imgDocs.length ? `\n\n(${imgDocs.length} image${imgDocs.length > 1 ? "s" : ""} attached.)` : "");
     const current = {

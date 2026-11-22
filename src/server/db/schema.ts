@@ -21,6 +21,7 @@ import type {
   TopicStatus,
 } from "../../shared/domain";
 import type { BlockStatus, RevisionPhase } from "../../shared/revision";
+import type { SolveOutcome } from "../../shared/solve";
 
 const createdAt = () =>
   text("created_at")
@@ -501,4 +502,34 @@ export const flashcardReviews = sqliteTable(
     reviewedAt: text("reviewed_at").notNull(),
   },
   (t) => [index("flashcard_reviews_card_idx").on(t.cardId)],
+);
+
+// ---------------------------------------------------------------- guided solving
+
+/** One problem worked through in Guided Solve: hints used and the honest outcome. */
+export const solveAttempts = sqliteTable(
+  "solve_attempts",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    courseId: integer("course_id")
+      .notNull()
+      .references(() => courses.id, { onDelete: "cascade" }),
+    chapterId: integer("chapter_id").references(() => chapters.id, { onDelete: "set null" }),
+    topicId: integer("topic_id").references(() => topics.id, { onDelete: "set null" }),
+    conversationId: integer("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+    /** "own": the student's problem (text is kept); "generated": an original question the tutor sets. */
+    source: text("source").$type<"own" | "generated">().notNull(),
+    problem: text("problem").notNull().default(""),
+    /** Highest hint level asked for (0 none … 4 full solution). */
+    highestHint: integer("highest_hint").notNull().default(0),
+    hints: integer("hints").notNull().default(0),
+    checks: integer("checks").notNull().default(0),
+    status: text("status").$type<"active" | "finished">().notNull().default("active"),
+    outcome: text("outcome").$type<SolveOutcome>(),
+    note: text("note").notNull().default(""),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    finishedAt: text("finished_at"),
+  },
+  (t) => [index("solve_attempts_course_idx").on(t.courseId), index("solve_attempts_conversation_idx").on(t.conversationId)],
 );

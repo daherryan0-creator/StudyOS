@@ -69,7 +69,7 @@ const parseJson = <T>(s: string, fallback: T): T => {
 };
 
 /** Check chapter/topic belong to the course; fill the chapter from the topic. */
-function placeIn(db: DB, courseId: number, chapterId?: number | null, topicId?: number | null) {
+export function placeIn(db: DB, courseId: number, chapterId?: number | null, topicId?: number | null) {
   if (!db.select({ id: courses.id }).from(courses).where(eq(courses.id, courseId)).get()) notFound("Course");
   let ch = chapterId ?? null;
   if (topicId) {

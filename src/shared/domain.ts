@@ -410,6 +410,10 @@ export const sendMessageSchema = z.object({
   imageDocumentIds: z.array(z.number().int().positive()).max(6).optional(),
   /** Guided Solve: the student explicitly asked for the full worked solution. */
   revealSolution: z.boolean().optional(),
+  /** Guided Solve: the hint level the student asked for (4 = full solution). */
+  hintLevel: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]).optional(),
+  /** Guided Solve: the student asked for their working to be checked. */
+  check: z.boolean().optional(),
 });
 export const consentSchema = z.object({
   provider: z.string().min(1).max(40),
@@ -527,4 +531,24 @@ export const cardSuggestSchema = z.object({
   noteId: z.number().int().positive(),
   ai: z.boolean().default(false),
   model: z.string().max(200).nullable().optional(),
+});
+
+// ------------------------------------------------------------ guided solving
+
+export const solveStartSchema = z
+  .object({
+    courseId: z.number().int().positive(),
+    chapterId: z.number().int().positive().nullable().optional(),
+    topicId: z.number().int().positive().nullable().optional(),
+    /** "own": the student's problem; "generated": ask the tutor for an original question. */
+    source: z.enum(["own", "generated"]),
+    problem: z.string().trim().max(8000).default(""),
+    attempt: z.string().trim().max(8000).default(""),
+  })
+  .refine((v) => v.source === "generated" || v.problem.length > 0, { message: "Type or paste the problem", path: ["problem"] })
+  .refine((v) => v.source === "own" || v.chapterId || v.topicId, { message: "Choose a chapter or topic for the question", path: ["topicId"] });
+export const solveFinishSchema = z.object({
+  /** The student's honest verdict: did they reach a correct answer? */
+  correct: z.boolean(),
+  note: z.string().trim().max(1000).default(""),
 });

@@ -506,3 +506,31 @@ export interface CardSuggestion {
   front: string;
   back: string;
 }
+
+// ------------------------------------------------------------ guided solving
+
+export interface SolveAttempt {
+  id: number;
+  course: CourseRef;
+  chapter: { id: number; title: string } | null;
+  topic: { id: number; title: string } | null;
+  conversationId: number | null;
+  source: "own" | "generated";
+  problem: string;
+  highestHint: number;
+  hints: number;
+  checks: number;
+  status: "active" | "finished";
+  outcome: import("./solve").SolveOutcome | null;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+}
+
+export interface SolveStart {
+  attempt: SolveAttempt;
+  conversationId: number;
+  /** Suggested first message (not sent). */
+  draft: string;
+}

@@ -39,9 +39,12 @@ import type {
   FlashcardDeck,
   RevisionNote,
   RevisionNoteSummary,
+  SolveAttempt,
+  SolveStart,
 } from "@shared/api";
 import type { z } from "zod";
 import type {
+  solveStartSchema,
   cardCreateSchema,
   noteCreateSchema,
   noteDraftSchema,
@@ -400,7 +403,7 @@ export const useDeleteConversation = () => useApiMutation((id: number) => api.de
  */
 export async function streamTutorReply(
   conversationId: number,
-  input: { content: string; imageDocumentIds?: number[]; revealSolution?: boolean },
+  input: { content: string; imageDocumentIds?: number[]; revealSolution?: boolean; hintLevel?: 1 | 2 | 3 | 4; check?: boolean },
   onEvent: (e: TutorStreamEvent) => void,
   signal?: AbortSignal,
 ) {
@@ -527,3 +530,21 @@ export const useUpdateCard = () =>
 export const useDeleteCard = () => useApiMutation((id: number) => api.del(`/flashcards/${id}`));
 export const useReviewCard = () =>
   useApiMutation(({ id, rating }: { id: number; rating: 1 | 2 | 3 | 4 }) => api.post<Flashcard>(`/flashcards/${id}/review`, { rating }));
+
+// ------------------------------------------------------------ guided solving
+export const useSolveAttempts = (filter: { courseId?: number } = {}) =>
+  useQuery({
+    queryKey: ["solve", filter],
+    queryFn: () => api.get<SolveAttempt[]>(`/solve${filter.courseId ? `?courseId=${filter.courseId}` : ""}`),
+  });
+export const useSolveForConversation = (conversationId: number) =>
+  useQuery({
+    queryKey: ["solve-conv", conversationId],
+    queryFn: () => api.get<SolveAttempt | null>(`/solve/by-conversation/${conversationId}`),
+    enabled: Number.isFinite(conversationId),
+  });
+/** Opens a Guided Solve conversation; sends nothing to the AI. */
+export const useStartSolve = () => useApiMutation((v: In<typeof solveStartSchema>) => api.post<SolveStart>("/solve", v));
+export const useFinishSolve = () =>
+  useApiMutation(({ id, ...v }: { id: number; correct: boolean; note?: string }) => api.post<SolveAttempt>(`/solve/${id}/finish`, v));
+export const useDeleteSolve = () => useApiMutation((id: number) => api.del(`/solve/${id}`));
