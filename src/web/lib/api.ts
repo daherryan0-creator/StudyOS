@@ -494,6 +494,15 @@ export const useSetTimeLeft = () =>
 export const useDeleteRevisionPlan = () => useApiMutation((id: number) => api.del(`/revision/plans/${id}`));
 
 
+// Individually approved local notebook backups; never calls an AI provider.
+import type { ConnectedNotebook } from '@shared/notebooks';
+import { notebookConnectSchema, notebookUpdateSchema } from '@shared/notebooks';
+export const useNotebooks = () => useQuery({ queryKey: ['notebooks'], queryFn: () => api.get<ConnectedNotebook[]>('/notebooks'), refetchInterval: 30_000 });
+export const useConnectNotebook = () => useApiMutation((v: In<typeof notebookConnectSchema>) => api.post<ConnectedNotebook>('/notebooks', v));
+export const useSyncNotebook = () => useApiMutation((id: string) => api.post<ConnectedNotebook>(`/notebooks/${id}/sync`));
+export const useUpdateNotebook = () => useApiMutation(({ id, ...v }: { id: string } & In<typeof notebookUpdateSchema>) => api.patch<ConnectedNotebook>(`/notebooks/${id}`, v));
+export const useDisconnectNotebook = () => useApiMutation((id: string) => api.del(`/notebooks/${id}`));
+
 // ------------------------------------------------------- notes & flashcards
 export const useNotes = (filter: { courseId?: number; topicId?: number } = {}) => {
   const qs = new URLSearchParams();

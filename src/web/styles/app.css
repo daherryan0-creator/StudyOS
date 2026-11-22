@@ -2839,6 +2839,15 @@ mark {
   }
 }
 
+.notebook-connections { margin-bottom: 26px; overflow-wrap: anywhere; }
+.notebook-connections p { margin: 12px 0; }
+.notebook-form { display: grid; gap: 16px; margin: 20px 0; }
+.notebook-form label, .notebook-item > label { display: grid; gap: 8px; }
+.notebook-connections .btn-row { flex-wrap: wrap; }
+.notebook-item { border-top: 1px solid var(--line); padding: 20px 0; }
+.notebook-item .btn-row { margin-top: 14px; }
+.notebook-connections input, .notebook-connections select { max-width: 100%; min-width: 0; }
+
 /* ---------------------------------------------------- revision notes & flashcards */
 .data-flow {
   border: 1px solid var(--line);

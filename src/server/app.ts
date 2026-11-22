@@ -55,6 +55,7 @@ import { body, idParam, notFound, type RouteContext } from "./http";
 import { createRegistry, type AiRegistry } from "./ai/registry";
 import type { OcrRunner } from "./materials/ocr";
 import { createExtractionQueue } from "./materials/store";
+import { registerNotebookRoutes } from "./routes/notebooks";
 import { registerDocumentRoutes } from "./routes/documents";
 import { registerRevisionRoutes } from "./routes/revision";
 import { registerMistakeRoutes } from "./routes/mistakes";
@@ -488,6 +489,7 @@ export function createApp({ db, dataDir, ai = createRegistry([]), now = () => ne
     return c.json(dump);
   });
 
+  const notebooks = registerNotebookRoutes(app, ctx);
   registerDocumentRoutes(app, ctx);
   registerTutorRoutes(app, ctx);
   registerMistakeRoutes(app, ctx);
@@ -497,5 +499,5 @@ export function createApp({ db, dataDir, ai = createRegistry([]), now = () => ne
 
   app.notFound((c) => c.json({ error: "Not found" } satisfies ApiError, 404));
 
-  return Object.assign(app, { queue });
+  return Object.assign(app, { queue, notebooks });
 }

@@ -1,3 +1,4 @@
+import { ConnectedNotebooks } from "../components/ConnectedNotebooks";
 import { Plus, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -52,6 +53,8 @@ export function LibraryPage() {
           <Plus size={15} /> Add material
         </button>
       </header>
+
+      <ConnectedNotebooks />
 
       <div className="toolbar" style={{ marginTop: 0 }}>
         <div className="btn-row" style={{ flex: 1 }}>

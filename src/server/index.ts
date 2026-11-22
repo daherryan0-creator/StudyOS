@@ -45,6 +45,11 @@ const api = createApp({ db, dataDir: DATA_DIR, ai, ocr });
 for (const d of db.select({ id: documents.id }).from(documents).where(eq(documents.textStatus, "pending")).all())
   void api.queue.enqueue(d.id);
 
+// Poll only individually approved files while StudyOS is running.
+const notebookTimer = setInterval(() => { void api.notebooks.syncAutomatic(); }, 30_000);
+notebookTimer.unref();
+void api.notebooks.syncAutomatic();
+
 const root = new Hono();
 root.route("/", api);
 
@@ -71,6 +76,7 @@ serve({ fetch: root.fetch, port: PORT, hostname: "127.0.0.1" }, async (info) => 
 });
 
 const shutdown = () => {
+  clearInterval(notebookTimer);
   db.$client.close();
   process.exit(0);
 };
