@@ -84,6 +84,7 @@ function summary(db: DB, p: PlanRow, today: string): RevisionPlanSummary {
     minutesDone: live.filter((b) => b.status === "done").reduce((n, b) => n + b.minutes, 0),
     minutesPlanned: live.reduce((n, b) => n + b.minutes, 0),
     createdAt: p.createdAt,
+    updatedAt: p.updatedAt,
   };
 }
 

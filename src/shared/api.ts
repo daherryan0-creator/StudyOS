@@ -293,6 +293,7 @@ export interface ConversationSummary {
   model: string | null;
   messageCount: number;
   costUsd: number;
+  createdAt: string;
   updatedAt: string;
 }
 
@@ -430,6 +431,7 @@ export interface RevisionPlanSummary {
   minutesDone: number;
   minutesPlanned: number;
   createdAt: string;
+  updatedAt: string;
 }
 
 export interface RevisionPlan extends RevisionPlanSummary {

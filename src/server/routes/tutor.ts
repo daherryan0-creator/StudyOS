@@ -127,6 +127,7 @@ function conversationSummaries(db: DB, where?: ReturnType<typeof eq>): Conversat
     model: c.model,
     messageCount: Number(n),
     costUsd: Number(cost),
+    createdAt: c.createdAt,
     updatedAt: c.updatedAt,
   }));
 }
@@ -314,7 +315,7 @@ export function registerTutorRoutes(app: Hono, ctx: RouteContext) {
     const input = await body(c.req, conversationUpdateSchema);
     if (input.model && !(await ai.models()).some((m) => m.id === input.model))
       throw new HTTPException(400, { message: "Unknown model" });
-    const res = db.update(conversations).set(input).where(eq(conversations.id, id)).run();
+    const res = db.update(conversations).set({ ...input, updatedAt: now().toISOString() }).where(eq(conversations.id, id)).run();
     if (res.changes === 0) notFound("Conversation");
     return c.json(conversationDetail(db, id));
   });

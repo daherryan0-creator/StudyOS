@@ -64,6 +64,13 @@
       "when": 1795338295585,
       "tag": "0008_right_shooting_star",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1795340171146,
+      "tag": "0009_lumpy_pestilence",
+      "breakpoints": true
     }
   ]
 }

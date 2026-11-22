@@ -27,6 +27,17 @@ const createdAt = () =>
     .notNull()
     .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ','now'))`);
 
+/**
+ * Last-change time for tables that gained `updated_at` after creation (migration 0009).
+ * SQLite can't ALTER-add a column with an expression default, so the DB default is a
+ * constant and the ORM fills in the current time on insert. Updates must set it explicitly.
+ */
+const updatedAt = () =>
+  text("updated_at")
+    .notNull()
+    .default("")
+    .$defaultFn(() => new Date().toISOString());
+
 export const courses = sqliteTable("courses", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   curriculum: text("curriculum").$type<Curriculum>().notNull(),
@@ -274,7 +285,7 @@ export const conversations = sqliteTable(
     /** Catalog model id chosen for this conversation (null = the default model). Switchable any time. */
     model: text("model"),
     createdAt: createdAt(),
-    updatedAt: createdAt(),
+    updatedAt: updatedAt(),
   },
   (t) => [index("conversations_course_idx").on(t.courseId)],
 );
@@ -381,7 +392,7 @@ export const revisionPlans = sqliteTable(
     goals: text("goals").notNull().default(""),
     status: text("status").$type<"active" | "finished">().notNull().default("active"),
     createdAt: createdAt(),
-    updatedAt: createdAt(),
+    updatedAt: updatedAt(),
   },
   (t) => [index("revision_plans_course_idx").on(t.courseId)],
 );
