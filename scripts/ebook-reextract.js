@@ -112,7 +112,11 @@
       const tt = t.replace(/[-]/g, (c) => `⟦${font}:${c.codePointAt(0).toString(16).toUpperCase()}⟧`);
       items.push({ t: tt, x: r.left, w: r.width, h: r.height, cy: r.top + r.height / 2, top: r.top, bottom: r.bottom });
     }
-    const issues = { overlines: 0, inlineSigns: 0, rootIndexes: 0, ambiguousStrokes: 0 };
+    const issues = { overlines: 0, inlineSigns: 0, rootIndexes: 0, ambiguousStrokes: 0, suspectStructures: 0 };
+    // A rebuilt numerator, denominator or radicand that reads like prose (or runs long) probably swallowed
+    // neighbouring text: keep the page flagged rather than trust the structure.
+    const MATH_WORDS = /^(sin|cos|tan|sec|csc|cot|ln|log|exp|lim|arcsin|arccos|arctan|sinh|cosh|tanh)$/i;
+    const suspect = (str) => (str.match(/[A-Za-z]{4,}/g) || []).filter((w) => !MATH_WORDS.test(w)).length >= 2 || str.length > 60;
     // Root-like strokes with no text beneath (diagram lines, cover art) drop nothing from the text: counted only.
     const stats = { fractions: 0, roots: 0, rootLikeWithoutText: 0 };
     if (!items.length) return { text: "", issues, stats };
@@ -143,7 +147,9 @@
         const idx = live.filter((i) => i.h < 0.8 * H && i.x + i.w <= x0 + 0.1 * H && i.x + i.w > x0 - 1.4 * H && i.cy > y - 0.4 * H && i.cy < y + 0.9 * H);
         if (idx.length) issues.rootIndexes++;
         const cy = rad.map((i) => i.cy).sort((a, b) => a - b)[Math.floor(rad.length / 2)];
-        const t = `${idx.length ? `[${joinGroup(idx, H)}]` : ""}√(${joinGroup(rad, H)})`;
+        const radicand = joinGroup(rad, H);
+        if (suspect(radicand)) issues.suspectStructures++;
+        const t = `${idx.length ? `[${joinGroup(idx, H)}]` : ""}√(${radicand})`;
         live = live.filter((i) => !rad.includes(i) && !idx.includes(i));
         live.push({ t, x: x0 - 0.6 * H, w: x1 - x0 + 0.6 * H, h: H, cy, top: y, bottom: Math.max(...rad.map((i) => i.bottom)), synthetic: true });
         stats.roots++;
@@ -164,7 +170,9 @@
       }
       if (num.length && den.length) {
         live = live.filter((i) => !num.includes(i) && !den.includes(i));
-        live.push({ t: `(${joinGroup(num, H)})/(${joinGroup(den, H)})`, x: x0, w: x1 - x0, h: H, cy: y, top: y - H / 2, bottom: y + H / 2, synthetic: true });
+        const top = joinGroup(num, H), bottom = joinGroup(den, H);
+        if (suspect(top) || suspect(bottom)) issues.suspectStructures++;
+        live.push({ t: `(${top})/(${bottom})`, x: x0, w: x1 - x0, h: H, cy: y, top: y - H / 2, bottom: y + H / 2, synthetic: true });
         stats.fractions++;
       } else if (den.length && !num.length) {
         // A bar over something: an average or conjugate bar when short, a table/box rule when long.
@@ -208,9 +216,16 @@
       try {
         await new Promise((res, rej) => { frame.onload = res; frame.onerror = rej; setTimeout(() => rej(new Error("timeout")), 20000); });
         const d = frame.contentDocument;
-        await d.fonts?.ready;
+        // Measure only once every font the page uses has loaded (positions depend on glyph widths).
+        const families = new Set([...d.querySelectorAll("span")].map((el) => (d.defaultView.getComputedStyle(el).fontFamily.split(",")[0] || "").replace(/["']/g, "").trim()).filter(Boolean));
+        await Promise.all([...families].map((f) => d.fonts.load(`16px "${f}"`).catch(() => [])));
+        await d.fonts.ready;
         const img = d.querySelector("img");
         if (img && !img.complete) await new Promise((r) => { img.onload = img.onerror = r; });
+        await sleep(30); // (no requestAnimationFrame: it pauses in a background tab)
+        const declared = new Set([...d.fonts].map((ff) => ff.family.replace(/["']/g, "")));
+        const missing = [...families].filter((f) => declared.has(f) && ![...d.fonts].some((ff) => ff.family.replace(/["']/g, "") === f && ff.status === "loaded"));
+        if (missing.length) throw new Error(`fonts not loaded: ${missing.slice(0, 3).join(", ")}`);
         const r = extractPage(d, img);
         out.push({ seq, text: r.text, issues: r.issues, stats: r.stats });
       } catch (e) {
