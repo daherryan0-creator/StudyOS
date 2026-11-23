@@ -85,8 +85,12 @@
     if (xs.length < span) return 0;
     // A root sign's long stroke leans steadily (≈0.2–0.5 px left per px down). Arrow barbs and bond
     // lines are much steeper; in between we can't tell, so the page is flagged instead of guessing.
+    // Lean = least-squares slope of the stroke (left per row), robust to where the trace started.
     const body = xs.slice(2);
-    const lean = (body[0] - body[body.length - 1]) / Math.max(1, body.length - 1);
+    const n = body.length, mx = (n - 1) / 2, my = body.reduce((a, b) => a + b, 0) / n;
+    let num = 0, den = 0;
+    for (let k = 0; k < n; k++) { num += (k - mx) * (body[k] - my); den += (k - mx) * (k - mx); }
+    const lean = den ? -num / den : 0;
     return lean >= 0.15 && lean <= 0.55 ? 1 : lean > 0.55 && lean <= 0.8 ? 0.5 : 0;
   }
 
@@ -179,6 +183,11 @@
     "⎫": ["}", "top"], "⎬": ["}", "mid"], "⎭": ["}", "bottom"],
     "⌠": ["∫", "top"], "⎮": ["∫", "ext"], "⌡": ["∫", "bottom"],
   };
+  const FAMILY = { "(": "round", ")": "round", "[": "square", "]": "square", "{": "curly", "}": "curly", "{|}": "curly", "∫": "integral" };
+  // Extensions are plain vertical bars (the book uses one bar glyph for round, square and curly
+  // brackets): they belong to whichever stack stands in their column. The middle of a curly brace and
+  // the end pieces must match the opening piece.
+  const sameFamily = (q, p) => (q.part === "ext" ? true : q.part === "mid" ? FAMILY[q.sym] === FAMILY[p.sym] : q.sym === p.sym);
   function joinPieces(items, map, H) {
     const tok = /^\u27E6([^:]+):([0-9A-F]+)\u27E7$/;
     const pieces = [];
@@ -196,7 +205,9 @@
       for (;;) {
         const cx = last.it.x + last.it.w / 2;
         const next = pieces
-          .filter((q) => !used.has(q) && !stack.includes(q) && (q.sym === p.sym || (q.sym === "{|}" && "{}".includes(p.sym))) && Math.abs(q.it.x + q.it.w / 2 - cx) < 0.6 * H && q.it.top >= last.it.top + 0.2 * last.it.h && q.it.top - last.it.bottom < 0.6 * H)
+          // Extension pieces are plain vertical bars with no side (the book uses one glyph for ⎜ and ⎟):
+          // any of the same family joins the stack in its column. End pieces must match the opening one.
+          .filter((q) => !used.has(q) && !stack.includes(q) && sameFamily(q, p) && Math.abs(q.it.x + q.it.w / 2 - cx) < 0.6 * H && q.it.top > last.it.top + 0.5 && q.it.top - last.it.bottom < 0.6 * H)
           .sort((a, b) => a.it.top - b.it.top)[0];
         if (!next) break;
         stack.push(next);
@@ -365,8 +376,10 @@
         continue;
       }
       // By character centre: text boxes include the font's ascent/descent, so a numerator's box can reach past the bar.
-      const num = live.filter((i) => inside(i, x0, x1) && i.cy < y - 0.1 * H && i.cy > y - 1.5 * H);
-      const den = live.filter((i) => inside(i, x0, x1) && i.cy > y + 0.1 * H && i.cy < y + 1.5 * H);
+      // A tall symbol spanning the bar (a joined bracket) encloses the fraction: not part of either side.
+      const spans = (i) => i.synthetic && i.top < y - 0.3 * H && i.bottom > y + 0.3 * H;
+      const num = live.filter((i) => inside(i, x0, x1) && !spans(i) && i.cy < y - 0.1 * H && i.cy > y - 1.5 * H);
+      const den = live.filter((i) => inside(i, x0, x1) && !spans(i) && i.cy > y + 0.1 * H && i.cy < y + 1.5 * H);
       const sameRow = live.filter((i) => i.top < y && i.bottom > y && (Math.abs(i.x + i.w - x0) < H || Math.abs(i.x - x1) < H));
       if (mk.ends === "grid") {
         // A table line, unless it's short with text above and below: then it may be a fraction bar
