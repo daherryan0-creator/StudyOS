@@ -100,27 +100,31 @@
    * or null (clean: may be a fraction bar).
    */
   function strokedEnds({ dark, W, H }, r, reach) {
-    let kind = null;
+    const res = { kind: null, left: null, right: null };
     for (const ex of [r.x0, r.x1 - 1]) {
+      const side = ex === r.x0 ? "left" : "right";
       // Follow dark pixels outward from the line's end; strokes from neighbouring symbols aren't connected.
-      const seen = new Set(), stack = [], xs = [];
+      const seen = new Set(), stack = [], xs = [], ys = [];
       for (let dy = -2; dy <= 2; dy++) for (let dx = -1; dx <= 1; dx++) stack.push([ex + dx, r.y + dy]);
       while (stack.length && seen.size < 4000) {
         const [x, y] = stack.pop();
         const key = y * W + x;
         if (x < 0 || y < 0 || x >= W || y >= H || seen.has(key) || !dark[key]) continue;
         if (Math.abs(x - ex) > reach || Math.abs(y - r.y) > reach) continue;
-        if (Math.abs(y - r.y) <= 2 && Math.abs(x - ex) > 1 && (x - ex) * (ex === r.x0 ? 1 : -1) > 0) continue; // the line itself
+        // Walk through the line's own pixels too (barbs of an arrowhead start a little inside its end),
+        // but only pixels clearly off the line's rows count as strokes.
         seen.add(key);
-        if (Math.abs(y - r.y) > 2) xs.push(x);
+        if (Math.abs(y - r.y) > 2) { xs.push(x); ys.push(y); }
         stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1], [x + 1, y + 1], [x - 1, y - 1], [x + 1, y - 1], [x - 1, y + 1]);
       }
       if (xs.length < reach * 0.6) continue;
-      // Connected strokes in one column: a table/grid line crossing. Spread across columns: an arrowhead or barb.
-      if (Math.max(...xs) - Math.min(...xs) > 3) return "arrow";
-      kind = "grid";
+      // A vertical stroke (x barely changes as y does): a table/grid line crossing. A slanted one: an
+      // arrowhead or barb.
+      const spreadX = Math.max(...xs) - Math.min(...xs), spreadY = Math.max(...ys) - Math.min(...ys);
+      res[side] = spreadX > Math.max(2, 0.4 * spreadY) ? "arrow" : "grid";
     }
-    return kind;
+    res.kind = res.left === "arrow" || res.right === "arrow" ? "arrow" : res.left || res.right ? "grid" : null;
+    return res;
   }
 
   /** Join a small group of items (a numerator, a radicand) into one line, keeping powers and subscripts. */
@@ -327,7 +331,7 @@
     const MATH_WORDS = /^(sin|cos|tan|sec|csc|cot|ln|log|exp|lim|arcsin|arccos|arctan|sinh|cosh|tanh)$/i;
     const suspect = (str) => (str.match(/[A-Za-z]{4,}/g) || []).filter((w) => !MATH_WORDS.test(w)).length >= 2 || str.length > 60;
     // Root-like strokes with no text beneath (diagram lines, cover art) drop nothing from the text: counted only.
-    const stats = { fractions: 0, roots: 0, rootIndexes: 0, rootLikeWithoutText: 0 };
+    const stats = { fractions: 0, roots: 0, rootIndexes: 0, rootLikeWithoutText: 0, arrows: 0, drawnSigns: 0 };
     if (!items.length) return { text: "", issues, stats };
     const hs = items.map((i) => i.h).sort((a, b) => a - b);
     const H = hs[Math.floor(hs.length / 2)] || 10;
@@ -338,12 +342,23 @@
       const ir = img.getBoundingClientRect();
       const m = darkMask(img);
       const sx = ir.width / m.W, sy = ir.height / m.H;
-      for (const r of rules(m, Math.max(6, Math.round((0.6 * H) / sx)), Math.max(3, Math.round((0.15 * H) / sy)))) {
+      // Minimum length ~0.3 of the text height: a minus sign is about 0.4.
+      for (const r of rules(m, Math.max(4, Math.round((0.3 * H) / sx)), Math.max(3, Math.round((0.15 * H) / sy)))) {
         const y = ir.top + r.y * sy, x0 = ir.left + r.x0 * sx, x1 = ir.left + r.x1 * sx;
         if (x1 - x0 > 25 * H) continue;
         const h = hook(m, r, Math.max(6, Math.round((0.5 * H) / sy)));
-        marks.push({ y, x0, x1, root: h === 1, rootLike: h === 0.5, ends: h ? null : strokedEnds(m, r, Math.max(4, Math.round((0.4 * H) / sy))) });
+        marks.push({ y, x0, x1, root: h === 1, rootLike: h === 0.5, ends: null, se: h ? null : strokedEnds(m, r, Math.max(6, Math.round((0.6 * H) / sy))) });
       }
+    }
+    for (const mk of marks) {
+      mk.ends = mk.se ? mk.se.kind : null;
+      mk.heads = { left: mk.se?.left === "arrow", right: mk.se?.right === "arrow" };
+    }
+    // Two arrows stacked close together pointing opposite ways: an equilibrium (⇌).
+    for (const a of marks) {
+      if (a.ends !== "arrow" || a.pair) continue;
+      const b = marks.find((b) => b !== a && !b.pair && b.ends === "arrow" && Math.abs(b.y - a.y) < 0.6 * H && Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 0.5 * Math.min(a.x1 - a.x0, b.x1 - b.x0) && (a.heads.right !== b.heads.right || a.heads.left !== b.heads.left));
+      if (b) { a.pair = b; b.pair = a; b.pairedAway = true; }
     }
     // A line broken by tick marks or gridlines (a graph axis) shows up as collinear segments: not notation.
     for (const a of marks) a.segmented = marks.some((b) => b !== a && Math.abs(b.y - a.y) <= 2 && Math.min(Math.abs(b.x0 - a.x1), Math.abs(a.x0 - b.x1)) < 0.6 * H);
@@ -369,7 +384,7 @@
         stats.roots++;
         continue;
       }
-      if (window.__debugMarks) window.__debugMarks.push({ y: Math.round(mk.y), x0: Math.round(mk.x0), x1: Math.round(mk.x1), root: mk.root, rootLike: mk.rootLike, ends: mk.ends, segmented: mk.segmented, H: Math.round(H) });
+      if (window.__debugMarks) window.__debugMarks.push({ y: Math.round(mk.y), x0: Math.round(mk.x0), x1: Math.round(mk.x1), root: mk.root, rootLike: mk.rootLike, ends: mk.ends, heads: mk.heads, paired: !!mk.pair, away: !!mk.pairedAway, segmented: mk.segmented, H: Math.round(H) });
       if (mk.segmented) continue; // part of an axis or ruled line, never a fraction or bar
       if (mk.rootLike) {
         if (live.some((i) => inside(i, x0, x1) && i.cy > y && i.cy < y + 1.5 * H)) issues.ambiguousStrokes++;
@@ -388,8 +403,23 @@
         continue;
       }
       if (mk.ends === "arrow") {
-        // A drawn arrow, not a fraction: with text beside or around it, a sign is missing from the text.
-        if (sameRow.length >= 1 || (num.length && den.length)) issues.inlineSigns++;
+        if (mk.pairedAway) continue; // written once, as part of its pair
+        // A drawn arrow: its direction comes from which end has the head; a stacked opposite pair is ⇌.
+        // Text just above/below (reaction conditions) is written as its scripts. Arrows with no text
+        // nearby belong to diagrams and are left out.
+        if (!sameRow.length && !num.length && !den.length) continue;
+        const lo = mk.pair ? Math.min(y, mk.pair.y) : y, hi = mk.pair ? Math.max(y, mk.pair.y) : y;
+        const X0 = mk.pair ? Math.min(x0, mk.pair.x0) : x0, X1 = mk.pair ? Math.max(x1, mk.pair.x1) : x1;
+        const sym = mk.pair ? "⇌" : mk.heads.left && mk.heads.right ? "↔" : mk.heads.left ? "←" : "→";
+        const above = live.filter((i) => inside(i, X0, X1) && i.cy < lo - 0.1 * H && i.cy > lo - 1.3 * H);
+        const below = live.filter((i) => inside(i, X0, X1) && i.cy > hi + 0.1 * H && i.cy < hi + 1.3 * H);
+        live = live.filter((i) => !above.includes(i) && !below.includes(i));
+        const mid = (lo + hi) / 2;
+        const t = sym + (above.length ? `^(${joinGroup(above, H)})` : "") + (below.length ? `_(${joinGroup(below, H)})` : "");
+        const row = sameRow.length ? sameRow : null;
+        const rbl = row ? row.map((i) => i.bl).sort((a, b) => a - b)[Math.floor(row.length / 2)] : mid + 0.3 * H;
+        live.push({ t, x: X0, w: X1 - X0, h: H, cy: mid, bl: rbl, top: mid - 0.3 * H, bottom: mid + 0.3 * H, synthetic: true });
+        stats.arrows++;
         continue;
       }
       if (num.length && den.length) {
@@ -402,8 +432,17 @@
       } else if (den.length && !num.length) {
         // A bar over something: an average or conjugate bar when short, a table/box rule when long.
         if (!mk.segmented && x1 - x0 < 3 * H && den.reduce((n, i) => n + i.t.trim().length, 0) <= 4) issues.overlines++;
-      } else if (!num.length && !den.length && sameRow.length >= 2) {
-        issues.inlineSigns++; // a minus sign or dash drawn in the image, inside a line of text
+      } else if (!num.length && !den.length && sameRow.length >= 1) {
+        // A plain line inside a line of text, judged by its height in that line: at the baseline a blank
+        // to fill in; higher up a minus sign (or a bond such as C−H) when short, a dash when long.
+        const tops = sameRow.map((i) => i.top).sort((a, b) => a - b), bots = sameRow.map((i) => i.bottom).sort((a, b) => a - b);
+        const top = tops[Math.floor(tops.length / 2)], bottom = bots[Math.floor(bots.length / 2)];
+        const rel = (y - top) / Math.max(1, bottom - top);
+        const rbl = sameRow.map((i) => i.bl).sort((a, b) => a - b)[Math.floor(sameRow.length / 2)];
+        const sym = y > rbl - 0.2 * H || rel > 0.8 ? "____" : x1 - x0 <= 1.2 * H ? "−" : "—";
+        const rcy = sameRow.map((i) => i.cy).sort((a, b) => a - b)[Math.floor(sameRow.length / 2)];
+        live.push({ t: sym, x: x0, w: x1 - x0, h: H, cy: rcy, bl: rbl, top: rcy - 0.3 * H, bottom: rcy + 0.3 * H, synthetic: true });
+        stats.drawnSigns++;
       } else if (num.length && !den.length) {
         // text above only: an underline (emphasis)
       }
@@ -441,6 +480,7 @@
     return { text, issues, stats };
   }
   window.__studyosExtractPage = extractPage;
+  window.__studyosLineTools = { darkMask, rules, strokedEnds, hook };
   if (!cfg.documentId) return;
 
   const state = (window.__studyosReextract = { done: 0, total: 0, errors: [], result: null, finished: false });
