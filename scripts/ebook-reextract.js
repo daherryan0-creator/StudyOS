@@ -169,7 +169,52 @@
     return s.replace(/\s+/g, " ").trim();
   }
 
-  function extractPage(doc, img) {
+  // Tall brackets and integrals are stacked pieces (one per text line): join each stack into one symbol.
+  const PIECES = {
+    "⎛": ["(", "top"], "⎜": ["(", "ext"], "⎝": ["(", "bottom"],
+    "⎞": [")", "top"], "⎟": [")", "ext"], "⎠": [")", "bottom"],
+    "⎡": ["[", "top"], "⎢": ["[", "ext"], "⎣": ["[", "bottom"],
+    "⎤": ["]", "top"], "⎥": ["]", "ext"], "⎦": ["]", "bottom"],
+    "⎧": ["{", "top"], "⎨": ["{", "mid"], "⎩": ["{", "bottom"],
+    "⎫": ["}", "top"], "⎬": ["}", "mid"], "⎭": ["}", "bottom"],
+    "⌠": ["∫", "top"], "⎮": ["∫", "ext"], "⌡": ["∫", "bottom"],
+  };
+  function joinPieces(items, map, H) {
+    const tok = /^\u27E6([^:]+):([0-9A-F]+)\u27E7$/;
+    const pieces = [];
+    for (const it of items) {
+      const m = tok.exec(it.t);
+      const ch = m && map?.[m[1]]?.[m[2]];
+      const kind = ch && (PIECES[ch] || (ch === "⎪" ? ["{|}", "ext"] : null));
+      if (kind) pieces.push({ it, sym: kind[0], part: kind[1] });
+    }
+    const used = new Set(), out = [];
+    for (const p of pieces.filter((p) => p.part === "top").sort((a, b) => a.it.top - b.it.top)) {
+      if (used.has(p)) continue;
+      const stack = [p];
+      let last = p;
+      for (;;) {
+        const cx = last.it.x + last.it.w / 2;
+        const next = pieces
+          .filter((q) => !used.has(q) && !stack.includes(q) && (q.sym === p.sym || (q.sym === "{|}" && "{}".includes(p.sym))) && Math.abs(q.it.x + q.it.w / 2 - cx) < 0.6 * H && q.it.top >= last.it.top + 0.2 * last.it.h && q.it.top - last.it.bottom < 0.6 * H)
+          .sort((a, b) => a.it.top - b.it.top)[0];
+        if (!next) break;
+        stack.push(next);
+        last = next;
+        if (next.part === "bottom") break;
+      }
+      if (last.part !== "bottom") continue; // incomplete: leave the pieces (the page stays flagged)
+      stack.forEach((q) => used.add(q));
+      const top = Math.min(...stack.map((q) => q.it.top)), bottom = Math.max(...stack.map((q) => q.it.bottom));
+      const x = Math.min(...stack.map((q) => q.it.x)), right = Math.max(...stack.map((q) => q.it.x + q.it.w));
+      const cy = (top + bottom) / 2;
+      out.push({ t: p.sym, x, w: right - x, h: H, cy, bl: cy + 0.3 * H, top, bottom, synthetic: true, large: p.sym === "∫" });
+    }
+    const drop = new Set([...used].map((q) => q.it));
+    return [...items.filter((i) => !drop.has(i)), ...out];
+  }
+
+  function extractPage(doc, img, map) {
     // One item per run of touching characters, measured character by character: the book packs
     // several characters of one font into a span and spreads them with letter-spacing, so a span's
     // box says nothing about where each character sits (e.g. "==" holding both sides of an equation).
@@ -218,7 +263,8 @@
           if (!r.width && !r.height) continue;
           const gw = Math.max(r.width - spacing, 0.15 * r.width);
           const t = code >= 0xe000 && code <= 0xf8ff ? `\u27E6${font}:${code.toString(16).toUpperCase()}\u27E7` : ch;
-          const touching = run && r.left - (run.x + run.w) < 0.12 * r.height && r.left >= run.x + run.w - 0.3 * r.height && Math.abs(r.top + r.height / 2 - run.cy) < 0.2 * r.height;
+          const pua = code >= 0xe000 && code <= 0xf8ff;
+          const touching = !pua && run && !run.pua && r.left - (run.x + run.w) < 0.12 * r.height && r.left >= run.x + run.w - 0.3 * r.height && Math.abs(r.top + r.height / 2 - run.cy) < 0.2 * r.height;
           if (touching) {
             run.t += t;
             run.w = Math.max(run.w, r.left + gw - run.x);
@@ -226,7 +272,7 @@
             run.bottom = Math.max(run.bottom, r.bottom);
           } else {
             flush();
-            run = { t, x: r.left, w: gw, h: r.height, cy: r.top + r.height / 2, bl, top: r.top, bottom: r.bottom };
+            run = { t, x: r.left, w: gw, h: r.height, cy: r.top + r.height / 2, bl, top: r.top, bottom: r.bottom, pua };
           }
         }
       }
@@ -257,6 +303,13 @@
       }
     }
     for (let k = items.length - 1; k >= 0; k--) if (!items[k]) items.splice(k, 1);
+    {
+      const hs0 = items.map((i) => i.h).sort((a, b) => a - b);
+      const H0 = hs0[Math.floor(hs0.length / 2)] || 10;
+      const joined = joinPieces(items, map, H0);
+      items.length = 0;
+      items.push(...joined);
+    }
     const issues = { overlines: 0, inlineSigns: 0, ambiguousStrokes: 0, suspectStructures: 0 };
     // A rebuilt numerator, denominator or radicand that reads like prose (or runs long) probably swallowed
     // neighbouring text: keep the page flagged rather than trust the structure.
@@ -380,6 +433,7 @@
   const state = (window.__studyosReextract = { done: 0, total: 0, errors: [], result: null, finished: false });
   try {
     const all = await (await fetch(`/api/documents/${cfg.documentId}/pages`)).json();
+    const glyphs = (await (await fetch(`/api/ebooks/${cfg.documentId}/glyphs`)).json()).map || {};
     const seqs = all.map((p) => p.page).filter((s) => s >= (cfg.from || 1) && s <= (cfg.to || Infinity));
     state.total = seqs.length;
     const out = [];
@@ -401,7 +455,7 @@
         const declared = new Set([...d.fonts].map((ff) => ff.family.replace(/["']/g, "")));
         const missing = [...families].filter((f) => declared.has(f) && ![...d.fonts].some((ff) => ff.family.replace(/["']/g, "") === f && ff.status === "loaded"));
         if (missing.length) throw new Error(`fonts not loaded: ${missing.slice(0, 3).join(", ")}`);
-        const r = extractPage(d, img);
+        const r = extractPage(d, img, glyphs);
         out.push({ seq, text: r.text, issues: r.issues, stats: r.stats });
       } catch (e) {
         state.errors.push(`${seq}: ${e?.message || e}`);

@@ -315,6 +315,12 @@ export function registerEbookRoutes(app: Hono, ctx: RouteContext) {
     return c.json({ pages: input.pages.length, verified, flagged });
   });
 
+  /** The book's verified symbol map (shape-identified private-use glyphs), for the re-extraction pass. */
+  app.get("/ebooks/:id/glyphs", (c) => {
+    const d = ebookDoc(idParam(c.req.param("id")));
+    return c.json({ map: glyphMap(dataDir, d.ebookKey ?? "") });
+  });
+
   /** Completeness report for an e-book document. */
   app.get("/ebooks/:id/stats", (c) => c.json(ebookStats(db, ebookDoc(idParam(c.req.param("id"))).id)));
 
