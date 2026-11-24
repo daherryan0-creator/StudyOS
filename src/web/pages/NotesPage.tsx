@@ -4,12 +4,14 @@
  * editable. A note can be turned into flashcards.
  */
 import clsx from "clsx";
-import { Layers, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
+import { FileDown, Layers, Pencil, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import type { CardSuggestion, ConsentRequired, RevisionNote } from "@shared/api";
 import { CURRICULA, CURRICULUM_LABEL } from "@shared/domain";
 import { Markdown, withCitationLinks } from "../components/Markdown";
+import { NoteGuide, NoteReport, type SectionAction } from "../components/NoteGuide";
+import { NOTE_MODES, NOTE_MODE_HINT, NOTE_MODE_LABEL, sectionPlainText, type NoteMode, type NoteSection } from "@shared/notes";
 import { ConsentDialog } from "../components/materials";
 import { ConfirmDialog, ErrorState, Loading, Modal, Spinner, errorMessage, useToast } from "../components/ui";
 import {
@@ -17,12 +19,17 @@ import {
   useAiStatus,
   useCourse,
   useCourses,
+  useCheckNote,
   useCreateCards,
+  useCreateConversation,
+  useCreateMistake,
   useCreateNote,
   useDeleteNote,
   useDraftNote,
   useFlashcards,
   useNote,
+  useNotePreview,
+  useNoteSection,
   useNotes,
   useSuggestCards,
   useUpdateNote,
@@ -150,14 +157,26 @@ export function NotesListPage() {
 
 // ---------------------------------------------------------------- new note
 
-function NewNoteDialog({ mode, onClose, defaultCourseId }: { mode: "ai" | "manual"; onClose: () => void; defaultCourseId: number }) {
+function NewNoteDialog({
+  mode,
+  onClose,
+  defaultCourseId,
+  preset,
+}: {
+  mode: "ai" | "manual";
+  onClose: () => void;
+  defaultCourseId: number;
+  preset?: { chapterId: number; topicId: number };
+}) {
   const { data: courses } = useCourses();
   const [courseId, setCourseId] = useState(defaultCourseId);
   const cid = courseId || courses?.[0]?.id || 0;
   const { data: course } = useCourse(cid);
-  const [chapterId, setChapterId] = useState(0);
-  const [topicId, setTopicId] = useState(0);
+  const [chapterId, setChapterId] = useState(preset?.chapterId ?? 0);
+  const [topicId, setTopicId] = useState(preset?.topicId ?? 0);
   const [focus, setFocus] = useState("");
+  const [noteMode, setNoteMode] = useState<NoteMode>("full");
+  const [exclude, setExclude] = useState<string[]>([]);
   const [title, setTitle] = useState("");
   const [titleTouched, setTitleTouched] = useState(false);
   const [consent, setConsent] = useState<Consent>(null);
@@ -171,10 +190,11 @@ function NewNoteDialog({ mode, onClose, defaultCourseId }: { mode: "ai" | "manua
   const shownTitle = titleTouched ? title : (topic?.title ?? chapter?.title ?? "");
 
   const place = { courseId: cid, chapterId: chapterId || null, topicId: topicId || null };
+  const preview = useNotePreview(mode === "ai" && chapterId ? { ...place, focus, mode: noteMode, exclude } : null);
   const run = () => {
     if (mode === "ai") {
       draft.mutate(
-        { ...place, focus },
+        { ...place, focus, mode: noteMode, exclude },
         {
           onSuccess: (n) => {
             onClose();
@@ -268,13 +288,61 @@ function NewNoteDialog({ mode, onClose, defaultCourseId }: { mode: "ai" | "manua
         )}
         {mode === "ai" ? (
           <>
+            <fieldset className="mode-picker">
+              <legend>Kind of notes</legend>
+              {NOTE_MODES.map((m) => (
+                <label key={m} className={clsx("mode-option", noteMode === m && "on")}>
+                  <input type="radio" name="note-mode" value={m} checked={noteMode === m} onChange={() => setNoteMode(m)} />
+                  <b>{NOTE_MODE_LABEL[m]}</b>
+                  <span className="faint">{NOTE_MODE_HINT[m]}</span>
+                </label>
+              ))}
+            </fieldset>
+            {preview.data && (
+              <div className="coverage-preview">
+                <div className="coverage-head">
+                  Built from {preview.data.sourceCount} pages of your materials: {preview.data.byKind.notebook} notebook, {preview.data.byKind.worksheet} worksheet/exercise,{" "}
+                  {preview.data.byKind.textbook} textbook
+                  {preview.data.exam && ` · scope of ${preview.data.exam.title} (${preview.data.exam.date})`}
+                  {noteMode === "weakness" && ` · ${preview.data.mistakes} recorded mistake${preview.data.mistakes === 1 ? "" : "s"}`}
+                </div>
+                <ul>
+                  {preview.data.coverage.map((c) => {
+                    const manual = exclude.includes(c.title);
+                    const gap = !c.excluded && c.textbook + c.notebook + c.worksheet === 0;
+                    return (
+                      <li key={c.title} className={clsx(c.excluded && "excluded")}>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={!c.excluded}
+                            disabled={c.excluded && !manual}
+                            onChange={() => setExclude((xs) => (manual ? xs.filter((x) => x !== c.title) : [...xs, c.title]))}
+                          />{" "}
+                          {c.title}
+                        </label>
+                        <span className="faint">
+                          {c.excluded
+                            ? manual
+                              ? " excluded by you"
+                              : " not in your exam"
+                            : ` · notebook ${c.notebook} · worksheets ${c.worksheet} · textbook ${c.textbook}`}
+                          {gap && <b className="warn-text"> · nothing found</b>}
+                          {!c.excluded && c.unverifiedPages.length > 0 && <span className="warn-text"> · pages {c.unverifiedPages.join(", ")} unverified</span>}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
             <label className="field">
               <span>Anything to focus on? (optional)</span>
               <input
                 className="input"
                 value={focus}
                 onChange={(e) => setFocus(e.target.value)}
-                placeholder="e.g. derivations, units, graph shapes"
+                placeholder="e.g. derivations, units, graph shapes · not 2.3"
                 maxLength={300}
               />
             </label>
@@ -282,10 +350,10 @@ function NewNoteDialog({ mode, onClose, defaultCourseId }: { mode: "ai" | "manua
               {model.label && model.ready ? (
                 <>
                   <p>
-                    Sends to <b>{model.label}</b>: the course, chapter and topic names; short excerpts from this course's materials
-                    (and any you linked to it) that match the topic; your focus; open mistakes on the topic.
+                    Sends to <b>{model.label}</b>: the course and chapter names, the subsections and exam scope, the pages listed above from your
+                    notebook, worksheets and verified textbook pages{noteMode === "weakness" ? ", your recorded mistakes in this chapter" : ""}, and your focus.
                   </p>
-                  <p className="faint">Your own topic notes and whole files are not sent. Nothing is saved unless the draft succeeds.</p>
+                  <p className="faint">Unverified textbook pages are never sent. Nothing is saved unless the draft succeeds, and your existing notes are kept.</p>
                 </>
               ) : (
                 <p>No AI model is ready. Continue with ChatGPT in Settings → AI tutor, or write your own notes.</p>
@@ -321,7 +389,16 @@ export function NotePage() {
   const [editing, setEditing] = useState(search.get("edit") === "1");
   const [making, setMaking] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [cardsFor, setCardsFor] = useState<number | undefined>(undefined);
+  const [busySection, setBusySection] = useState<number | null>(null);
+  const [consent, setConsent] = useState<Consent>(null);
+  const [redraft, setRedraft] = useState(false);
   const del = useDeleteNote();
+  const sectionAi = useNoteSection();
+  const check = useCheckNote();
+  const createConv = useCreateConversation();
+  const createMistake = useCreateMistake();
+  const toast = useToast();
   const navigate = useNavigate();
 
   if (isLoading) return <Loading />;
@@ -329,6 +406,59 @@ export function NotePage() {
   const stopEditing = () => {
     setEditing(false);
     if (search.has("edit")) setSearch({}, { replace: true });
+    if (note.origin === "ai" && note.chapter) check.mutate(note.id);
+  };
+
+  /** Study actions on one section: the tutor gets that section as context. */
+  const onAction = (action: SectionAction, index: number, section: NoteSection) => {
+    const text = sectionPlainText(section).slice(0, 3500);
+    if (action === "more_detail" || action === "regenerate") {
+      const run = () => {
+        setBusySection(index);
+        sectionAi.mutate(
+          { id: note.id, index, action },
+          {
+            onSuccess: () => toast(action === "more_detail" ? "Section rewritten with more detail" : "Section regenerated"),
+            onError: (e) => {
+              if (e instanceof ConsentRequiredError) setConsent({ info: e.info.consentRequired, retry: run });
+              else toast(errorMessage(e), "error");
+            },
+            onSettled: () => setBusySection(null),
+          },
+        );
+      };
+      run();
+      return;
+    }
+    if (action === "flashcards") {
+      setCardsFor(index);
+      setMaking(true);
+      return;
+    }
+    if (action === "revision") {
+      createMistake.mutate(
+        { courseId: note.course.id, topicId: note.topic?.id ?? null, summary: `Revise: ${section.title}`.slice(0, 300), detail: `From my notes “${note.title}”:\n\n${text}`.slice(0, 5000) },
+        { onSuccess: () => toast("Added to your revision list (Mistakes → open)"), onError: (e) => toast(errorMessage(e), "error") },
+      );
+      return;
+    }
+    const ask: Record<"explain" | "quiz" | "practice" | "confused", { mode: "explain" | "review" | "practice"; prompt: string }> = {
+      explain: { mode: "explain", prompt: "Explain this part of my revision notes further: go deeper into why it works, connect it to the rest of the chapter, and give one more worked example." },
+      confused: {
+        mode: "explain",
+        prompt: "I don't understand this part of my revision notes. Teach it to me from scratch in small steps, using a different explanation from the notes, and check my understanding with one short question at a time.",
+      },
+      quiz: { mode: "review", prompt: "Quiz me on this part of my revision notes: ask one question at a time, wait for my answer, mark it, then ask the next. Mix definitions, formulas and short problems." },
+      practice: { mode: "practice", prompt: "Give me one exam-style practice question on this part of my revision notes. Don't show the solution until I answer or ask for it." },
+    };
+    const a = ask[action];
+    createConv.mutate(
+      { courseId: note.course.id, chapterId: note.chapter?.id ?? null, topicId: note.topic?.id ?? null, mode: a.mode, title: `${note.title} · ${section.title}`.slice(0, 200) },
+      {
+        onSuccess: (c) => navigate(`/tutor/${c.id}?draft=${encodeURIComponent(`${a.prompt}\n\n<section title="${section.title.replace(/"/g, "'")}">\n${text}\n</section>`)}`),
+        onError: (e) => toast(errorMessage(e), "error"),
+      },
+    );
   };
 
   return (
@@ -359,7 +489,17 @@ export function NotePage() {
             <button className="btn" onClick={() => setEditing(true)}>
               <Pencil size={15} /> Edit
             </button>
-            <button className="btn primary" onClick={() => setMaking(true)} disabled={!note.content.trim()}>
+            <button className="btn" onClick={() => window.print()} disabled={!note.content.trim()} title="Print or save as PDF">
+              <FileDown size={15} /> Export PDF
+            </button>
+            <button
+              className="btn primary"
+              onClick={() => {
+                setCardsFor(undefined);
+                setMaking(true);
+              }}
+              disabled={!note.content.trim()}
+            >
               <Layers size={15} /> Make flashcards
             </button>
             <button className="btn ghost icon" aria-label="Delete notes" onClick={() => setDeleting(true)}>
@@ -373,8 +513,20 @@ export function NotePage() {
         <NoteEditor note={note} onDone={stopEditing} />
       ) : (
         <article className="panel panel-pad note-body">
+          {note.origin === "ai" && note.mode === "legacy" && note.chapter && (
+            <div className="legacy-banner no-print">
+              <span>These notes were made with the earlier short format.</span>
+              <button className="btn small" onClick={() => setRedraft(true)}>
+                <RefreshCw size={14} /> Make an improved version
+              </button>
+            </div>
+          )}
+          {note.mode !== "legacy" && note.origin === "ai" && (
+            <div className="mode-chip no-print">{NOTE_MODE_LABEL[note.mode as NoteMode] ?? note.mode}{note.focus && ` · ${note.focus}`}</div>
+          )}
+          <NoteReport note={note} onRecheck={() => check.mutate(note.id)} checking={check.isPending} />
           {note.content.trim() ? (
-            <Markdown source={withCitationLinks(note.content, note.sources)} />
+            <NoteGuide note={note} busySection={busySection} onAction={onAction} />
           ) : (
             <p className="faint">Empty. Press Edit to write your notes.</p>
           )}
@@ -384,7 +536,16 @@ export function NotePage() {
 
       <NoteCards noteId={note.id} />
 
-      {making && <MakeCardsDialog note={note} onClose={() => setMaking(false)} />}
+      {making && <MakeCardsDialog note={note} section={cardsFor} onClose={() => setMaking(false)} />}
+      {redraft && note.chapter && (
+        <NewNoteDialog
+          mode="ai"
+          defaultCourseId={note.course.id}
+          preset={{ chapterId: note.chapter.id, topicId: note.topic?.id ?? 0 }}
+          onClose={() => setRedraft(false)}
+        />
+      )}
+      {consent && <ConsentGate consent={consent} setConsent={setConsent} />}
       <ConfirmDialog
         open={deleting}
         onClose={() => setDeleting(false)}
@@ -510,7 +671,7 @@ function NoteCards({ noteId }: { noteId: number }) {
 
 // ------------------------------------------------------------- make cards
 
-function MakeCardsDialog({ note, onClose }: { note: RevisionNote; onClose: () => void }) {
+function MakeCardsDialog({ note, section, onClose }: { note: RevisionNote; section?: number; onClose: () => void }) {
   const suggest = useSuggestCards();
   const save = useCreateCards();
   const toast = useToast();
@@ -521,7 +682,7 @@ function MakeCardsDialog({ note, onClose }: { note: RevisionNote; onClose: () =>
 
   const run = (ai: boolean) =>
     suggest.mutate(
-      { noteId: note.id, ai },
+      { noteId: note.id, section, ai },
       {
         onSuccess: (r) => {
           setVia(r.via);

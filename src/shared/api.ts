@@ -1,6 +1,7 @@
 import type { BlockStatus, RevisionPhase } from "./revision";
 /** Response shapes returned by the StudyOS JSON API (`/api/*`). */
 import type { CatalogModel } from "./models";
+import type { NoteCoverageItem, NoteQuality } from "./notes";
 import type {
   ActivityKind,
   AiConsentScope,
@@ -479,6 +480,8 @@ export interface RevisionNoteSummary {
   grounding: Grounding;
   cardCount: number;
   updatedAt: string;
+  /** Notes mode (shared/notes NOTE_MODES) or "legacy". */
+  mode: string;
 }
 
 export interface RevisionNote extends RevisionNoteSummary {
@@ -488,6 +491,23 @@ export interface RevisionNote extends RevisionNoteSummary {
   provider: string;
   model: string;
   createdAt: string;
+  /** Focus / exclusions it was generated with. */
+  focus: string;
+  /** Which of the student's materials covered each subsection (generated notes). */
+  coverage: NoteCoverageItem[];
+  /** Local quality checks; null for hand-written or legacy notes. */
+  quality: NoteQuality | null;
+}
+
+/** What a chapter's notes would be built from, before any AI call. */
+export interface NotePreview {
+  chapter: string;
+  exam: { title: string; date: string } | null;
+  coverage: NoteCoverageItem[];
+  sourceCount: number;
+  byKind: { textbook: number; notebook: number; worksheet: number };
+  chars: number;
+  mistakes: number;
 }
 
 export interface Flashcard {

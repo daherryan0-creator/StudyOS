@@ -504,8 +504,12 @@ export const noteDraftSchema = z
     courseId: z.number().int().positive(),
     chapterId: optId,
     topicId: optId,
-    /** Optional extra focus from the student, e.g. "derivations only". */
+    /** Optional extra focus from the student, e.g. "derivations only", "not 2.3". */
     focus: z.string().trim().max(300).default(""),
+    /** Notes mode (shared/notes NOTE_MODES). */
+    mode: z.enum(["full", "last_minute", "formula_sheet", "weakness"]).default("full"),
+    /** Subsections to leave out, by number or name, in addition to those outside the exam's scope. */
+    exclude: z.array(z.string().trim().min(1).max(80)).max(20).default([]),
     /** Catalog model id; null = default model. */
     model: z.string().max(200).nullable().optional(),
   })
@@ -529,6 +533,8 @@ export const cardReviewSchema = z.object({ rating: z.union([z.literal(1), z.lite
 /** Suggest cards from a note: on this Mac (pattern-based) or with AI. Nothing is saved. */
 export const cardSuggestSchema = z.object({
   noteId: z.number().int().positive(),
+  /** Only this section of the note (0-based "## " section). */
+  section: z.number().int().min(0).optional(),
   ai: z.boolean().default(false),
   model: z.string().max(200).nullable().optional(),
 });
@@ -557,3 +563,8 @@ export const solveSubmitSchema = z.object({
 });
 /** The student's decision on an answer flagged for review (after checking the working / mark scheme). */
 export const solveReviewSchema = z.object({ correct: z.boolean(), note: z.string().trim().max(1000).default("") });
+
+export const noteSectionActionSchema = z.object({
+  action: z.enum(["regenerate", "more_detail"]),
+  model: z.string().max(200).nullable().optional(),
+});

@@ -10,7 +10,7 @@ import {
   useQueryClient,
   type UseMutationOptions,
 } from "@tanstack/react-query";
-import type {
+import type { NotePreview,
   AiStatus,
   ApiError,
   ChapterWithTopics,
@@ -518,6 +518,21 @@ export const useDraftNote = () => useApiMutation((v: In<typeof noteDraftSchema>)
 export const useUpdateNote = () =>
   useApiMutation(({ id, ...v }: { id: number; title?: string; content?: string }) => api.patch<RevisionNote>(`/notes/${id}`, v));
 export const useDeleteNote = () => useApiMutation((id: number) => api.del(`/notes/${id}`));
+/** What a note would be built from (no AI call). */
+export const useNotePreview = (v: In<typeof noteDraftSchema> | null) =>
+  useQuery({
+    queryKey: ["note-preview", v],
+    queryFn: () => api.post<NotePreview>("/notes/preview", v),
+    enabled: !!v && !!(v.chapterId || v.topicId),
+    staleTime: 60_000,
+  });
+/** Regenerate one section, or rewrite it with more detail (AI). */
+export const useNoteSection = () =>
+  useApiMutation(({ id, index, action }: { id: number; index: number; action: "regenerate" | "more_detail" }) =>
+    api.post<RevisionNote>(`/notes/${id}/sections/${index}`, { action }),
+  );
+/** Re-run the local quality checks. */
+export const useCheckNote = () => useApiMutation((id: number) => api.post<RevisionNote>(`/notes/${id}/check`));
 
 export const useFlashcardDecks = () =>
   useQuery({ queryKey: ["flashcard-decks"], queryFn: () => api.get<FlashcardDeck[]>("/flashcards/decks") });
@@ -531,7 +546,7 @@ export const useFlashcards = (filter: { courseId?: number; noteId?: number; due?
 export const useCreateCards = () => useApiMutation((v: In<typeof cardCreateSchema>) => api.post<Flashcard[]>("/flashcards", v));
 /** Nothing is saved. With ai: true it may throw ConsentRequiredError. */
 export const useSuggestCards = () =>
-  useApiMutation((v: { noteId: number; ai: boolean }) =>
+  useApiMutation((v: { noteId: number; ai: boolean; section?: number }) =>
     api.post<{ cards: CardSuggestion[]; via: "local" | "ai"; model?: string }>("/flashcards/suggest", v),
   );
 export const useUpdateCard = () =>

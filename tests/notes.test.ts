@@ -6,7 +6,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import type { CardSuggestion, CourseDetail, Flashcard, FlashcardDeck, RevisionNote, RevisionNoteSummary } from "../src/shared/api";
+import { parseBlocks, replaceSection, splitSections, subjectOf } from "../src/shared/notes";
+import { parseExclusions } from "../src/server/notes/gather";
+import type { CardSuggestion, CourseDetail, Flashcard, FlashcardDeck, NotePreview, RevisionNote, RevisionNoteSummary } from "../src/shared/api";
 import { NEW_CARD, cardsFromNotes, intervalLabel, previewIntervals, review } from "../src/shared/srs";
 import { createRegistry, setPaidApiEnabled } from "../src/server/ai/registry";
 import type { GenerateRequest, ModelProvider, StreamEvent } from "../src/server/ai/types";
@@ -169,9 +171,14 @@ describe("notes and flashcards workflow", () => {
     expect(n.content).not.toContain("[S7]");
     expect(n.sources[0]?.title).toBe("Fields notes");
     expect(lastRequest!.system).toContain("Cambridge International AS & A Level Physics (9702)");
-    expect(lastRequest!.system).toContain("**Term**: meaning");
+    expect(lastRequest!.system).toContain(":::formula");
+    expect(lastRequest!.system).toContain("MODE: FULL CHAPTER EXPLANATION");
+    expect(lastRequest!.system).toContain("SUBJECT: PHYSICS");
     expect(lastRequest!.messages[0]!.content).toContain("<sources>");
-    expect(lastRequest!.messages[0]!.content).toContain("focus on: definitions");
+    expect(lastRequest!.messages[0]!.content).toContain("The student adds: definitions");
+    expect(lastRequest!.messages[0]!.content).toContain("<scope>");
+    expect(n.mode).toBe("full");
+    expect(n.quality).not.toBeNull();
     expect(db.select().from(aiUsage).all().map((u) => u.purpose)).toEqual(["notes"]);
 
     const list = (await call<RevisionNoteSummary[]>("GET", "/notes?courseId=7")).data;
@@ -259,5 +266,85 @@ describe("notes and flashcards workflow", () => {
     expect(r.status).toBe(503);
     expect(r.data.error).toMatch(/paid API billing is turned off/);
     expect(calls).toBe(0);
+  });
+
+  it("builds chapter-wide notes: every subsection, exam scope and exclusions respected, checked before saving", async () => {
+    await call("POST", "/ai/consent", { provider: "anthropic", scopes: ["chat", "materials"] });
+    const course = (await call<CourseDetail>("GET", "/courses/7")).data;
+    const ch = course.chapters.find((c) => c.id === chapterId)!;
+    const [t1, t2] = ch.topics;
+    // The chapter's second subsection is excluded by hand.
+    const preview = (await call<NotePreview>("POST", "/notes/preview", { courseId: 7, chapterId, mode: "full", exclude: [t2!.title] })).data;
+    expect(preview.coverage.find((c) => c.title === t2!.title)?.excluded).toBe(true);
+    expect(preview.coverage.find((c) => c.title === t1!.title)?.excluded).toBe(false);
+    expect(calls).toBe(0); // the preview never calls the AI
+
+    script = [
+      `# ${ch.title}`,
+      `## ${t1!.title}`,
+      ":::definition Gravitational potential",
+      "Work done per unit mass bringing a small mass from infinity [S1].",
+      ":::",
+      ":::formula Potential near a point mass",
+      "$$\\phi = -\\frac{GM}{r}$$",
+      "where $G$ is the gravitational constant ($\\text{N m}^2\\,\\text{kg}^{-2}$), $M$ the mass (kg), $r$ the distance (m).",
+      ":::",
+      ":::practice Easy",
+      "Find $\\phi$ at the surface.",
+      ":::",
+      "Broken maths here: $\\frac{1}{$",
+      `## ${t2!.title}`,
+      "This one was excluded.",
+    ].join("\n");
+    const n = (await call<RevisionNote>("POST", "/notes/draft", { courseId: 7, chapterId, mode: "full", exclude: [t2!.title] })).data;
+    expect(lastRequest!.messages[0]!.content).toMatch(new RegExp(`EXCLUDED: ${t2!.title.replace(/[()]/g, ".")}`));
+    expect(n.mode).toBe("full");
+    expect(n.quality!.excludedPresent).toEqual([t2!.title]);
+    expect(n.quality!.notationErrors.length).toBe(1);
+    expect(n.quality!.unhiddenSolutions).toBe(1);
+    expect(n.quality!.undefinedSymbols).toEqual([]);
+    expect(n.coverage.length).toBe(ch.topics.length);
+
+    // Regenerating one section keeps the others and renumbers its citations against the note's sources.
+    script = `## ${t1!.title}\n:::key Potential\nAlways negative near a mass [S1].\n:::`;
+    const r = (await call<RevisionNote>("POST", `/notes/${n.id}/sections/0`, { action: "more_detail" })).data;
+    expect(lastRequest!.messages[0]!.content).toContain("MORE DETAIL");
+    expect(r.content).toContain(":::key Potential");
+    expect(r.content).toContain(`## ${t2!.title}`);
+    expect(r.content).not.toContain(":::definition Gravitational potential");
+    expect((await call("POST", `/notes/${n.id}/sections/9`, { action: "regenerate" })).status).toBe(400);
+
+    // Re-checking after an edit runs locally.
+    const before = calls;
+    await call("PATCH", `/notes/${n.id}`, { content: `# x\n## ${t1!.title}\nFixed.` });
+    const checked = (await call<RevisionNote>("POST", `/notes/${n.id}/check`)).data;
+    expect(checked.quality!.excludedPresent).toEqual([]);
+    expect(calls).toBe(before);
+  });
+});
+
+describe("revision-guide block syntax", () => {
+  it("splits sections, parses callouts (nested), plots, and replaces one section", () => {
+    const md = "# T\nintro\n## 1.1 A\n:::definition X\nmeaning\n:::\n:::practice Q1\nask\n:::solution\nanswer\n:::\n:::\n```plot\n{\"fn\":\"x^2\",\"x\":[-2,2]}\n```\n## 1.2 B\ntext";
+    const p = splitSections(md);
+    expect(p.preamble).toBe("# T\nintro");
+    expect(p.sections.map((s) => s.title)).toEqual(["1.1 A", "1.2 B"]);
+    const blocks = parseBlocks(p.sections[0]!.body);
+    expect(blocks.map((b) => b.type)).toEqual(["callout", "callout", "plot"]);
+    const practice = blocks[1] as Extract<(typeof blocks)[number], { type: "callout" }>;
+    expect(practice.kind).toBe("practice");
+    expect(practice.blocks.some((b) => b.type === "callout" && b.kind === "solution")).toBe(true);
+    expect((blocks[2] as { spec: { fn: string[] } }).spec.fn).toEqual(["x^2"]);
+    const r = replaceSection(md, 1, "## 1.2 B (better)\nnew");
+    expect(splitSections(r).sections.map((s) => s.title)).toEqual(["1.1 A", "1.2 B (better)"]);
+    expect(r).toContain(":::definition X");
+  });
+
+  it("reads exclusions from the focus box and the subject from the course", () => {
+    expect(parseExclusions("derivations please, not 2.3 and Atomic Spectra")).toEqual(["2.3", "Atomic Spectra"]);
+    expect(parseExclusions("not 2.3; not 2.5")).toEqual(["2.3", "2.5"]);
+    expect(subjectOf("Calculus II")).toBe("math");
+    expect(subjectOf("Physics", "9702")).toBe("physics");
+    expect(subjectOf("Interactions and Compounds II")).toBe("general");
   });
 });

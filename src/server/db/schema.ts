@@ -459,6 +459,14 @@ export const revisionNotes = sqliteTable(
     origin: text("origin").$type<"ai" | "manual">().notNull().default("manual"),
     /** True once the student edits an AI draft. */
     edited: integer("edited", { mode: "boolean" }).notNull().default(false),
+    /** Notes mode it was generated in (shared/notes NOTE_MODES); "legacy" = the earlier short format. */
+    mode: text("mode").notNull().default("legacy"),
+    /** The student's focus / exclusions when generating (kept for regeneration). */
+    focus: text("focus").notNull().default(""),
+    /** JSON: NoteCoverageItem[] — which materials covered each subsection. */
+    coverage: text("coverage").notNull().default("[]"),
+    /** JSON: NoteQuality, or "" — local quality checks of the generated note. */
+    quality: text("quality").notNull().default(""),
     provider: text("provider").notNull().default(""),
     model: text("model").notNull().default(""),
     createdAt: createdAt(),
