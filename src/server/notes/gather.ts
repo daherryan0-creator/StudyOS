@@ -63,6 +63,21 @@ export function chapterRef(title: string): { book: string; chapter: number | nul
 }
 
 /** Exclusions written in the focus box: "not 2.3", "skip Atomic Spectra and 2.5". */
+const STOP = new Set(["the", "and", "with", "from", "into", "their", "other", "some", "more", "most", "important", "basic", "basics", "introduction", "general", "further", "using", "about", "that", "this", "between"]);
+
+/**
+ * A searched notebook/worksheet page counts for a subsection only if it contains most of the
+ * subsection's key terms (word stems), not just one common word ("demand", "price").
+ */
+export function relevant(topicTitle: string, text: string): boolean {
+  const stems = [...new Set(bareTitle(topicTitle).toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 4 && !STOP.has(w)).map((w) => w.slice(0, 5)))];
+  if (!stems.length) return true;
+  const t = text.toLowerCase();
+  const hits = stems.filter((s) => t.includes(s)).length;
+  // Short titles are specific: every key term must appear. Long titles: at least half.
+  return hits >= (stems.length <= 3 ? stems.length : Math.ceil(stems.length / 2));
+}
+
 export function parseExclusions(focus: string): string[] {
   const m = /\b(?:not|no|skip|exclude|excluding|without|except)\b\s*:?\s*(.+)$/i.exec(focus);
   if (!m) return [];
@@ -203,10 +218,10 @@ export function gatherChapter(
       [worksheetIds, "worksheet"],
     ] as const) {
       let got = 0;
-      for (const hit of searchChunks(db, q, { documentIds: ids, limit: 6 })) {
+      for (const hit of searchChunks(db, q, { documentIds: ids, limit: 12 })) {
         if (got >= caps[kind]) break;
         const p = pageText(hit.documentId, hit.page);
-        if (!p) continue;
+        if (!p || !relevant(t.title, p.text)) continue;
         const machineRead = (p.confidence ?? 1) < 0.95 && docById.get(hit.documentId)?.kind === "notebook_scan";
         if (add(hit.documentId, hit.page, p.text, kind, ti, machineRead ? { machineRead: true } : {})) {
           got += Math.min(p.text.length, PAGE_CAP);

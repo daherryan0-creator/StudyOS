@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { parseBlocks, replaceSection, splitSections, subjectOf } from "../src/shared/notes";
-import { gatherChapter, parseExclusions } from "../src/server/notes/gather";
+import { gatherChapter, parseExclusions, relevant } from "../src/server/notes/gather";
 import { noteSystemPrompt } from "../src/server/notes/prompt";
 import { cleanBookmark } from "../src/server/materials/store";
 import { courseContext } from "../src/server/tutor";
@@ -150,7 +150,8 @@ describe("notes and flashcards workflow", () => {
     const course = (await call<CourseDetail>("GET", "/courses/7")).data; // Cambridge Physics 9702
     const ch = course.chapters.find((c) => /gravit/i.test(c.title)) ?? course.chapters[0]!;
     chapterId = ch.id;
-    topicId = ch.topics[0]!.id;
+    // The fixture note below is about gravitational potential: use that topic.
+    topicId = (ch.topics.find((t) => /potential/i.test(t.title)) ?? ch.topics[0]!).id;
     await call("POST", "/documents/text", {
       courseId: 7,
       title: "Fields notes",
@@ -346,6 +347,9 @@ describe("revision-guide block syntax", () => {
   it("reads exclusions from the focus box and the subject from the course", () => {
     expect(parseExclusions("derivations please, not 2.3 and Atomic Spectra")).toEqual(["2.3", "Atomic Spectra"]);
     expect(parseExclusions("not 2.3; not 2.5")).toEqual(["2.3", "2.5"]);
+    expect(relevant("Calculating Elasticities (5.2)", "Opportunity cost and the production possibility frontier")).toBe(false);
+    expect(relevant("Calculating Elasticities (5.2)", "Calculate the price elasticity using the midpoint formula")).toBe(true);
+    expect(relevant("Price Elasticity of Demand (5.1)", "The demand curve shows price and quantity")).toBe(false);
     expect(subjectOf("Calculus II")).toBe("math");
     expect(subjectOf("Physics", "9702")).toBe("physics");
     expect(subjectOf("Interactions and Compounds II")).toBe("general");
