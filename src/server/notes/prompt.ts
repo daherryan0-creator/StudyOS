@@ -34,8 +34,14 @@ const SUBJECT: Record<Subject, string> = {
 - Comparison tables (e.g. properties across a group, ligand types, oxidation states).
 - Memory techniques in :::tip blocks; common examination mistakes in :::misconception blocks.`,
   economics: `SUBJECT: ECONOMICS
-- Definitions, graphs (describe axes, curves, shifts precisely in :::diagram), formulas.
-- Cause-and-effect chains as numbered steps. Tables contrasting similar concepts. Application questions with model answers.`,
+- Priorities, in order: essential definitions (precise, exam wording); the important graphs and what they show; formulas and WHEN to use each (e.g. midpoint elasticity); differences between similar concepts; common exam traps; relationships between economic variables (direction and why).
+- Concept before memorisation: what it means and why it works, then the definition to learn.
+- Every graph: a :::diagram block naming the axes (P and Q, or the variables used), each curve and its slope, the equilibrium, what shifts and why, and any areas (consumer/producer surplus, tax revenue, deadweight loss). Use a plot block when a shape matters (e.g. linear demand with elasticity regions, total revenue against quantity).
+- Cause-and-effect chains as numbered steps. Always say whether something is a SHIFT of a curve or a MOVEMENT ALONG it.
+- Comparison tables for concepts students confuse (e.g. change in demand vs change in quantity demanded; normal vs inferior goods; substitutes vs complements; elastic vs inelastic; short run vs long run).
+- Leave out the textbook's anecdotes, case-study boxes and repeated explanations, but never an examinable concept they illustrate (keep the concept, drop the story).
+- Application questions in realistic situations. Practice includes SABIS-style multiple choice (4 options) with the answer and why each other option is wrong inside the hidden :::solution, and short written questions graded [G]/[T].`,
+
   english: `SUBJECT: ENGLISH
 - Themes, literary techniques (named, with effect), character analysis.
 - Quotations only from the supplied excerpts, short, cited. Essay structure and exam-writing technique with a model paragraph.`,
@@ -56,6 +62,7 @@ For EVERY in-scope subsection, in this order where it applies:
 8. :::exam: how it is tested (question types, command words, typical marks).
 9. 2–3 :::practice questions, increasing in difficulty, each with a hidden :::solution.
 End with "## Chapter summary": a table of the chapter's key results, and a short list of links between subsections.
+For economics, also end with "## Chapter quiz": 6–8 mixed questions (mostly multiple choice, some short written), each a :::practice block with its hidden :::solution explaining the right answer and why each other option is wrong.
 Do not include history beyond one clause, and nothing outside the student's syllabus.`,
   last_minute: `MODE: LAST-MINUTE REVISION — only what must be remembered the night before.
 Per in-scope subsection: the essential :::definition blocks (one line each), the :::formula blocks (symbols/units/conditions as a compact list), exceptions and special cases, and 2–4 exam traps as :::misconception. No explanations of why, no worked examples, no practice. Tight bullet points.

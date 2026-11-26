@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import type { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { readFileSync } from "node:fs";
+import { z } from "zod";
 import type { CourseRef, DocumentInfo, DocumentPage, SearchResult } from "../../shared/api";
 import {
   DOCUMENT_KINDS,
@@ -328,6 +329,55 @@ export function registerDocumentRoutes(app: Hono, ctx: RouteContext) {
    * Choose other courses whose tutor may also use this document (e.g. a SABIS question
    * book supporting Cambridge 9702). Replaces the document's links. Nothing is copied.
    */
+  /**
+   * Build the document's course outline from the textbook's own contents (the chapters and sections
+   * stored with its pages from the PDF bookmarks): one chapter per book chapter, titled
+   * "<prefix> · Ch N <title>", one topic per section, numbered N.1, N.2 … in book order.
+   * Chapters that already exist (same title) are kept and only missing topics are added.
+   * End-of-chapter material and front/back matter don't become topics.
+   */
+  app.post("/documents/:id/outline", async (c) => {
+    const id = idParam(c.req.param("id"));
+    const doc = db.select().from(documents).where(eq(documents.id, id)).get();
+    if (!doc) notFound("Document");
+    const { prefix } = await body(c.req, z.object({ prefix: z.string().trim().min(1).max(60) }));
+    const pages = db.select({ section: documentPages.section }).from(documentPages).where(eq(documentPages.documentId, id)).orderBy(asc(documentPages.page)).all();
+    const book: { n: number; title: string; topics: string[] }[] = [];
+    for (const { section } of pages) {
+      const m = /^Chapter (\d+) · (.+?)(?: › (.+))?$/.exec(section);
+      if (!m) continue;
+      const n = Number(m[1]);
+      let ch = book.find((b) => b.n === n);
+      if (!ch) book.push((ch = { n, title: m[2]!, topics: [] }));
+      const t = m[3];
+      if (t && t !== "Summary & problems" && !ch.topics.includes(t)) ch.topics.push(t);
+    }
+    if (!book.length) throw new HTTPException(400, { message: "This document has no chapter structure (no PDF bookmarks were found)." });
+    let addedChapters = 0;
+    let addedTopics = 0;
+    db.transaction((tx) => {
+      const existing = tx.select().from(chapters).where(eq(chapters.courseId, doc.courseId)).all();
+      let pos = existing.reduce((m, ch) => Math.max(m, ch.position), -1);
+      for (const b of book.sort((a, z2) => a.n - z2.n)) {
+        const title = `${prefix} · Ch ${b.n} ${b.title}`;
+        let ch = existing.find((e) => e.title === title);
+        if (!ch) {
+          ch = tx.insert(chapters).values({ courseId: doc.courseId, title, position: ++pos }).returning().get();
+          addedChapters++;
+        }
+        const have = tx.select().from(topics).where(eq(topics.chapterId, ch.id)).all();
+        let tpos = have.reduce((m, t) => Math.max(m, t.position), -1);
+        b.topics.forEach((t, i) => {
+          const tt = `${t} (${b.n}.${i + 1})`;
+          if (have.some((h) => h.title === tt || h.title.replace(/\s*\(\d+\.\d+\)$/, "") === t)) return;
+          tx.insert(topics).values({ chapterId: ch!.id, title: tt, position: ++tpos }).run();
+          addedTopics++;
+        });
+      }
+    });
+    return c.json({ chapters: book.length, addedChapters, addedTopics, topics: book.reduce((a, b) => a + b.topics.length, 0) });
+  });
+
   app.put("/documents/:id/links", async (c) => {
     const id = idParam(c.req.param("id"));
     const doc = db.select().from(documents).where(eq(documents.id, id)).get();

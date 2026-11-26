@@ -107,6 +107,100 @@ export async function extractPdfPages(bytes: Uint8Array): Promise<string[]> {
   return pages;
 }
 
+/** Bookmark titles that are end-of-chapter material or boxed case studies, not teaching sections. */
+export const END_MATTER_TITLE = /^(summary|review terms and concepts|problems|looking ahead|critical thinking questions|chapter outline.*|learning objectives|questions for review|key terms)$/i;
+export const CASE_STUDY_TITLE = /^economics in practi[cs]e\b/i;
+
+/** Tidy a bookmark title: stray trailing words/numbers left by the PDF ("… Chap", "… 24", "Look1"). */
+export function cleanBookmark(t: string): string {
+  return t
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\s+Chap(ter)?(\s+Outline)?$/i, "")
+    .replace(/(\D)\d$/, "$1")
+    .replace(/\s+\d{1,2}$/, "")
+    .replace(/\bAs\/ad\b/g, "AS/AD")
+    .replace(/\bEu\b/g, "EU")
+    .trim();
+}
+
+export interface PdfPageMeta {
+  /** Printed page number for each page (from the PDF's page labels), or null. */
+  labels: (string | null)[];
+  /** "Chapter N · Title › Section" for each page (from the bookmarks), or "" when the PDF has none. */
+  sections: string[];
+}
+
+/**
+ * Printed page numbers and chapter/section of every page, from the PDF's own page labels and
+ * bookmarks. Chapters are bookmarks titled "N Title"; their children are sections. End-of-chapter
+ * material is tagged "Summary & problems"; boxed case studies stay with the section they're in.
+ */
+export async function extractPdfMeta(bytes: Uint8Array): Promise<PdfPageMeta> {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const task = getDocument({ data: bytes, verbosity: 0 });
+  const pdf = await task.promise;
+  try {
+    const n = pdf.numPages;
+    const labels: (string | null)[] = ((await pdf.getPageLabels().catch(() => null)) ?? Array(n).fill(null)).map((l: string | null) => (l && l.trim() ? l.trim() : null));
+    const outline = await pdf.getOutline().catch(() => null);
+    const sections = Array<string>(n).fill("");
+    if (!outline?.length) return { labels, sections };
+    type Mark = { page: number; depth: number; title: string; chapter?: string };
+    const marks: Mark[] = [];
+    const pageOf = async (dest: unknown) => {
+      try {
+        const d = typeof dest === "string" ? await pdf.getDestination(dest) : (dest as unknown[] | null);
+        return d ? (await pdf.getPageIndex(d[0] as never)) + 1 : -1;
+      } catch {
+        return -1;
+      }
+    };
+    const walk = async (items: { title: string; dest: unknown; items: unknown[] }[], depth: number, chapter?: string) => {
+      for (const it of items) {
+        const title = cleanBookmark(it.title);
+        const m = /^(\d{1,2})\s+(.+)$/.exec(title);
+        const page = await pageOf(it.dest);
+        if (m && depth <= 2) {
+          const ch = `Chapter ${m[1]} · ${m[2]}`;
+          if (page > 0) marks.push({ page, depth, title: ch, chapter: ch });
+          await walk(it.items as never, depth + 1, ch);
+          continue;
+        }
+        if (page > 0) marks.push({ page, depth, title, chapter });
+        // Only one level of sections below a chapter is kept.
+        if (!chapter) await walk(it.items as never, depth + 1, chapter);
+      }
+    };
+    await walk(outline as never, 0);
+    marks.sort((a, b) => a.page - b.page || a.depth - b.depth);
+    let chapter = "";
+    let section = "";
+    let k = 0;
+    for (let p = 1; p <= n; p++) {
+      while (k < marks.length && marks[k]!.page <= p) {
+        const mk = marks[k++]!;
+        if (mk.chapter && mk.title === mk.chapter) {
+          chapter = mk.chapter;
+          section = "";
+        } else if (mk.chapter) {
+          if (END_MATTER_TITLE.test(mk.title)) section = "Summary & problems";
+          else if (/^appendix\b/i.test(mk.title)) section = mk.title; // appendices follow the problems
+          else if (!CASE_STUDY_TITLE.test(mk.title) && section !== "Summary & problems") section = mk.title;
+        } else {
+          // Front or back matter (Preface, Glossary, Index…) or a Part heading.
+          chapter = /^part\b/i.test(mk.title) ? chapter : "";
+          section = /^part\b/i.test(mk.title) ? section : mk.title;
+        }
+      }
+      sections[p - 1] = chapter ? `${chapter}${section ? ` › ${section}` : ""}` : section;
+    }
+    return { labels, sections };
+  } finally {
+    await task.destroy();
+  }
+}
+
 /** A page with fewer than this many letters is treated as having no text layer. */
 const MIN_PAGE_LETTERS = 25;
 export const pageHasText = (t: string) => (t.match(/\p{L}/gu)?.length ?? 0) >= MIN_PAGE_LETTERS;
@@ -227,13 +321,23 @@ export async function extractDocument(db: DB, dataDir: string, documentId: numbe
   try {
     if (doc.mime === "application/pdf") {
       const bytes = new Uint8Array(readFileSync(storedPath(dataDir, doc.storedName)));
-      const pages = await extractPdfPages(bytes);
+      // pdf.js takes ownership of (detaches) the buffer it's given: each read gets its own copy.
+      const pages = await extractPdfPages(bytes.slice());
+      const meta = await extractPdfMeta(bytes.slice()).catch(() => null);
       db.transaction((tx) => {
         tx.delete(documentPages).where(eq(documentPages.documentId, documentId)).run();
         pages.forEach((text, i) =>
           tx
             .insert(documentPages)
-            .values({ documentId, page: i + 1, text: pageHasText(text) ? text : "", origin: "pdf" })
+            .values({
+              documentId,
+              page: i + 1,
+              text: pageHasText(text) ? text : "",
+              origin: "pdf",
+              // Printed page number and chapter/section, when the PDF has them.
+              ...(meta?.labels[i] && meta.labels[i] !== String(i + 1) ? { label: meta.labels[i]! } : {}),
+              ...(meta?.sections[i] ? { section: meta.sections[i]! } : {}),
+            })
             .run(),
         );
         tx.update(documents)

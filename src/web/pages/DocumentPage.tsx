@@ -245,7 +245,7 @@ export function DocumentPage() {
 
         <aside className="side-card page-text">
           <h3>
-            {isEbook && current?.label ? `Book p. ${current.label} · extracted text` : doc.pageCount > 1 ? `Page ${page} text` : "Text"}
+            {current?.label ? `Book p. ${current.label} · extracted text` : doc.pageCount > 1 ? `Page ${page} text` : "Text"}
             {current && current.text && (
               <span className="faint" style={{ fontWeight: 400, fontSize: 12 }}>
                 {ORIGIN_LABEL[current.origin]}

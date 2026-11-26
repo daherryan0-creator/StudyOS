@@ -2,6 +2,7 @@
  * The tutor: prompt construction, retrieval from the student's materials,
  * citation validation and mistake extraction. Provider-neutral.
  */
+import { subjectOf, type Subject } from "../shared/notes";
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import type { RetrievedSource } from "../shared/api";
 import { CURRICULUM_LABEL, PAPER_STATUS_LABEL, isPaperActive, type Grounding, type TutorMode } from "../shared/domain";
@@ -98,8 +99,29 @@ export function courseContext(db: DB, courseId: number): string[] {
     );
   else
     lines.push("When setting questions, follow Cambridge exam style for the active paper: command words, structure and mark allocations.");
+  lines.push(...SUBJECT_FOCUS[subjectOf(course.name, course.code)]);
   return lines;
 }
+
+/** How the tutor should teach each subject (added to every prompt for that course). */
+const SUBJECT_FOCUS: Record<Subject, string[]> = {
+  economics: [
+    "ECONOMICS FOCUS",
+    "- Understanding before memorising: explain what a concept means and why it works, then the definition to learn.",
+    "- Cause and effect: show chains of reasoning step by step (e.g. price rises → quantity demanded falls → …), and say which variable changes and which curve shifts or which point moves along a curve.",
+    "- Supply and demand diagrams: describe every diagram precisely — axis labels (P, Q), each curve, the original and new equilibrium, the direction of any shift and why, and areas such as consumer/producer surplus, tax revenue or deadweight loss. Distinguish a shift of a curve from a movement along it.",
+    "- Elasticity: use the midpoint formula unless the materials use another method; show the % changes, the ratio, the sign convention (price elasticity of demand as an absolute value unless the materials keep the sign) and the interpretation (elastic / inelastic / unit elastic) with its effect on total revenue.",
+    "- Definitions and formulas: precise wording, every variable named, units or form of the result.",
+    "- Graph interpretation and realistic application questions grounded in plausible situations.",
+    "- SABIS-style questions: multiple-choice (4 options, one correct, plausible distractors based on common misconceptions) and short written questions graded [G]/[T] as in the student's SABIS course question documents.",
+    "- ATTEMPT FIRST: whenever you set a question, do not reveal the answer, hints about which option is right, or any explanation until the student has attempted it (or explicitly gives up). After their attempt, say whether it is correct, explain why the correct answer is right, and explain why EACH other option is wrong.",
+  ],
+  math: [],
+  physics: [],
+  chemistry: [],
+  english: [],
+  general: [],
+};
 
 export function buildSystemPrompt(db: DB, conv: ConversationRow, mode: TutorMode): string {
   const lines: string[] = [

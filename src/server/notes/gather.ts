@@ -186,7 +186,12 @@ export function gatherChapter(
       .get();
 
   // --- 1. Notebook / class notes first, then worksheets and solutions: per subsection.
-  const otherDocs = docs.filter((d) => !d.ebookKey);
+  // PDF textbooks with chapter/section tags are read by chapter (below), not searched as worksheets.
+  const structuredTextbooks = docs.filter(
+    (d) => !d.ebookKey && d.kind === "textbook" && db.select({ n: sql<number>`count(*)` }).from(documentPages).where(and(eq(documentPages.documentId, d.id), sql`${documentPages.section} like 'Chapter %'`)).get()!.n > 0,
+  );
+  const structuredIds = new Set(structuredTextbooks.map((d) => d.id));
+  const otherDocs = docs.filter((d) => !d.ebookKey && !structuredIds.has(d.id));
   const notebookIds = otherDocs.filter((d) => NOTEBOOK_KINDS.has(d.kind)).map((d) => d.id);
   const worksheetIds = otherDocs.filter((d) => WORKSHEET_KINDS.has(d.kind)).map((d) => d.id);
   const caps = { notebook: Math.floor((budget * 0.3) / active), worksheet: Math.floor((budget * 0.15) / active) };
@@ -244,6 +249,25 @@ export function gatherChapter(
         if (endStart >= 0 && k >= endStart) ti = END;
         textbookPages.push({ docId: eb.id, page: r.page, label: r.label || String(r.page), section: r.section ?? "", text: r.text, ok: (r.confidence ?? 1) >= 0.6, ti });
       });
+    }
+  }
+  // PDF textbooks whose pages carry "Chapter N · Title › Section" from their bookmarks.
+  if (ref.chapter !== null) {
+    for (const d of structuredTextbooks) {
+      const t = d.title.toLowerCase();
+      if (ref.book && !t.includes(ref.book) && !ref.book.split(/\s+/).every((w) => t.includes(w))) continue;
+      const rows = db
+        .select({ page: documentPages.page, label: documentPages.label, section: documentPages.section, text: documentPages.text, confidence: documentPages.confidence })
+        .from(documentPages)
+        .where(and(eq(documentPages.documentId, d.id), sql`${documentPages.section} like ${`Chapter ${ref.chapter} · %`}`))
+        .orderBy(asc(documentPages.page))
+        .all();
+      const names = topicsOut.map((tp) => bareTitle(tp.title).toLowerCase());
+      for (const r of rows) {
+        const sec = (r.section.split(" › ")[1] ?? "").toLowerCase();
+        const ti = sec === "summary & problems" ? END : names.indexOf(sec);
+        textbookPages.push({ docId: d.id, page: r.page, label: r.label || String(r.page), section: r.section, text: r.text, ok: (r.confidence ?? 1) >= 0.6, ti });
+      }
     }
   }
   const queues = new Map<number, TPage[]>();

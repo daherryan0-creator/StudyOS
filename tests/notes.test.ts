@@ -7,14 +7,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { parseBlocks, replaceSection, splitSections, subjectOf } from "../src/shared/notes";
-import { parseExclusions } from "../src/server/notes/gather";
+import { gatherChapter, parseExclusions } from "../src/server/notes/gather";
+import { noteSystemPrompt } from "../src/server/notes/prompt";
+import { cleanBookmark } from "../src/server/materials/store";
+import { courseContext } from "../src/server/tutor";
 import type { CardSuggestion, CourseDetail, Flashcard, FlashcardDeck, NotePreview, RevisionNote, RevisionNoteSummary } from "../src/shared/api";
 import { NEW_CARD, cardsFromNotes, intervalLabel, previewIntervals, review } from "../src/shared/srs";
 import { createRegistry, setPaidApiEnabled } from "../src/server/ai/registry";
 import type { GenerateRequest, ModelProvider, StreamEvent } from "../src/server/ai/types";
 import { createApp } from "../src/server/app";
 import { openDatabase } from "../src/server/db/client";
-import { aiUsage, flashcards } from "../src/server/db/schema";
+import { aiUsage, documentPages, documents, flashcards } from "../src/server/db/schema";
 import { ensureCambridgePapers, seedIfEmpty } from "../src/server/db/seed";
 import { parseCardReply } from "../src/server/routes/notes";
 import type { ProviderId } from "../src/shared/models";
@@ -346,5 +349,69 @@ describe("revision-guide block syntax", () => {
     expect(subjectOf("Calculus II")).toBe("math");
     expect(subjectOf("Physics", "9702")).toBe("physics");
     expect(subjectOf("Interactions and Compounds II")).toBe("general");
+  });
+});
+
+describe("textbook contents → course outline, and Economics", () => {
+  it("cleans bookmark titles", () => {
+    expect(cleanBookmark("7 The Production Process: The Behavior of Profit-Maximizing Firms Chap")).toBe("7 The Production Process: The Behavior of Profit-Maximizing Firms");
+    expect(cleanBookmark("24 The Government and Fiscal Policy 24")).toBe("24 The Government and Fiscal Policy");
+    expect(cleanBookmark("7 The Production Process: Firms Chapter Outline")).toBe("7 The Production Process: Firms");
+    expect(cleanBookmark("30 Household and Firm Behavior in the Macroeconomy: a Further Look1")).toBe("30 Household and Firm Behavior in the Macroeconomy: a Further Look");
+    expect(cleanBookmark("27 Policy Effects and Cost Shocks in the As/ad Model")).toBe("27 Policy Effects and Cost Shocks in the AS/AD Model");
+  });
+
+  it("builds chapters and numbered topics from the book's sections, without duplicates, and notes read it by section", async () => {
+    const db = openDatabase(":memory:");
+    seedIfEmpty(db);
+    const dataDir = mkdtempSync(join(tmpdir(), "studyos-econ-"));
+    dirs.push(dataDir);
+    const app = createApp({ db, dataDir, now: () => NOW, ai: createRegistry([]) });
+    const econ = db.$client.prepare("select id from courses where name = 'Economics'").get() as { id: number };
+    const [doc] = db
+      .insert(documents)
+      .values({ courseId: econ.id, title: "Principles of Economics", kind: "textbook", mime: "application/pdf", size: 1, sha256: "x", pageCount: 5, textStatus: "extracted" })
+      .returning()
+      .all();
+    const pages: [string, string, string][] = [
+      ["33", "Chapter 1 · The Scope and Method of Economics", "Intro"],
+      ["34", "Chapter 1 · The Scope and Method of Economics › Why Study Economics?", "Opportunity cost is the best alternative given up."],
+      ["125", "Chapter 5 · Elasticity › Price Elasticity of Demand", "Price elasticity of demand measures responsiveness of quantity demanded to price."],
+      ["127", "Chapter 5 · Elasticity › Calculating Elasticities", "The midpoint formula uses average price and quantity."],
+      ["139", "Chapter 5 · Elasticity › Summary & problems", "Problems: calculate the elasticity."],
+    ];
+    pages.forEach(([label, section, text], i) => db.insert(documentPages).values({ documentId: doc!.id, page: i + 1, label, section, text, origin: "pdf" }).run());
+    const call = async <T>(path: string, b: unknown) => {
+      const r = await app.request(`/api${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) });
+      return { status: r.status, data: (await r.json()) as T };
+    };
+    const a = await call<{ chapters: number; addedChapters: number; addedTopics: number }>(`/documents/${doc!.id}/outline`, { prefix: "Economics" });
+    expect(a.data).toMatchObject({ chapters: 2, addedChapters: 2, addedTopics: 3 });
+    const again = await call<{ addedChapters: number; addedTopics: number }>(`/documents/${doc!.id}/outline`, { prefix: "Economics" });
+    expect(again.data).toMatchObject({ addedChapters: 0, addedTopics: 0 });
+    const ch5 = db.$client.prepare("select id from chapters where title = 'Economics · Ch 5 Elasticity'").get() as { id: number };
+    const titles = (db.$client.prepare("select title from topics where chapter_id = ? order by position").all(ch5.id) as { title: string }[]).map((t) => t.title);
+    expect(titles).toEqual(["Price Elasticity of Demand (5.1)", "Calculating Elasticities (5.2)"]);
+
+    const g = gatherChapter(db, { courseId: econ.id, chapterId: ch5.id, mode: "full", today: TODAY });
+    expect(g.coverage.map((c) => [c.title, c.textbook, c.pages])).toEqual([
+      ["Price Elasticity of Demand (5.1)", 1, ["125"]],
+      ["Calculating Elasticities (5.2)", 1, ["127"]],
+    ]);
+    expect(g.sources.find((s) => s.pageLabel === "139")).toBeTruthy(); // chapter exercises used for question types
+    expect(g.kinds.filter((k) => k === "worksheet").length).toBe(1);
+    expect(courseContext(db, econ.id).join("\n")).toMatch(/ATTEMPT FIRST/);
+    expect(courseContext(db, econ.id).join("\n")).toMatch(/SHIFT of a curve|shift of a curve/);
+    expect(noteSystemPrompt(courseContext(db, econ.id), subjectOf("Economics"), "full")).toMatch(/Chapter quiz/);
+
+    // The rest of StudyOS works on the new chapters: Exam Tomorrow, flashcards, mistakes.
+    const topic5 = (db.$client.prepare("select id from topics where chapter_id = ? order by position").get(ch5.id) as { id: number }).id;
+    const plan = await call<{ id: number; blocks: unknown[] }>("/revision/plans", { courseId: econ.id, newExam: { title: "Economics test", date: "2026-11-23" }, chapterIds: [ch5.id], weakTopicIds: [topic5], hours: 2 });
+    expect(plan.status).toBe(201);
+    expect(plan.data.blocks.length).toBeGreaterThan(0);
+    expect((await call("/flashcards", { courseId: econ.id, topicId: topic5, cards: [{ front: "Midpoint formula base?", back: "The average of the two values" }] })).status).toBe(201);
+    expect((await call("/mistakes", { courseId: econ.id, topicId: topic5, summary: "Used the initial price as the base instead of the midpoint" })).status).toBe(201);
+    const exam = db.$client.prepare("select id from exams where course_id = ?").get(econ.id) as { id: number };
+    expect(exam).toBeTruthy();
   });
 });
