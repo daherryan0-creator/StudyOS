@@ -220,7 +220,7 @@ export function registerEbookRoutes(app: Hono, ctx: RouteContext) {
     return c.json(finish(ebookDoc(input.documentId).id));
   });
 
-  /** Import a capture file made by scripts/ebook-capture.js in "download" mode (only from this Mac). */
+  /** Import a capture file made by the (private) capture script in "download" mode (only from this Mac). */
   app.post("/ebooks/import", async (c) => {
     const origin = c.req.header("origin");
     if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin))

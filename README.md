@@ -54,7 +54,8 @@ what it can check, and private by default.
   positioned spans, decodes glyphs with shape maps checked against the rendered page, and uses
   the page image as evidence: a fraction only where a bar is drawn, a root only where a root
   sign is drawn. Anything it can't resolve is flagged and kept out of AI retrieval rather than
-  guessed.
+  guessed. (The browser script that saves pages from the publisher's viewer, used with my
+  school administrator's permission for a private copy, is kept out of this public repository.)
 - **Testable by construction.** The clock and database are injected (`createApp({ db, now })`),
   so the 142 Vitest tests run against an in-memory SQLite with a pinned date and scripted fake
   AI providers. No test calls a paid API.
