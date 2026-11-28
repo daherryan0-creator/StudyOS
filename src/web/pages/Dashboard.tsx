@@ -1,4 +1,4 @@
-import { ArrowRight, Plus } from "lucide-react";
+import { AlarmClock, ArrowRight, Layers, NotebookPen, Plus, Target } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { ActivityItem, CourseSummary, Overview } from "@shared/api";
@@ -13,7 +13,7 @@ import {
 } from "@shared/domain";
 import { CourseDialog, ExamDialog } from "../components/dialogs";
 import { CurriculumBadge, ErrorState, Loading, MasteryStrip, StatusGlyph } from "../components/ui";
-import { useMistakes, useOverview } from "../lib/api";
+import { useFlashcardDecks, useMistakes, useOverview } from "../lib/api";
 import { daysLeftLabel, formatDate, greeting, localDate, minutesLabel, pct, relativeTime } from "../lib/format";
 
 export function Dashboard() {
@@ -64,6 +64,8 @@ export function Dashboard() {
           )}
         </div>
       </header>
+
+      <UpNext data={data} onAddExam={() => setExamOpen(true)} />
 
       <div className="dash-grid">
         <div className="col">
@@ -200,6 +202,65 @@ export function Dashboard() {
   );
 }
 
+/** The four things worth doing next, each one click away. */
+function UpNext({ data, onAddExam }: { data: Overview; onAddExam: () => void }) {
+  const cards = useFlashcardDecks().data?.reduce((n, d) => n + d.due, 0) ?? 0;
+  const mistakes = useMistakes({ status: "open", due: true }).data?.length ?? 0;
+  const next = data.upcomingExams[0];
+  const focus = data.attention[0];
+  return (
+    <section className="up-next" aria-label="Up next">
+      <Link to="/cards" className={cards ? "un-tile" : "un-tile quiet"}>
+        <span className="un-icon"><Layers size={16} /></span>
+        <span className="un-num tnum">{cards}</span>
+        <span className="un-label">{cards === 1 ? "flashcard due" : "flashcards due"}</span>
+        <span className="un-sub">{cards ? "Review now, about " + Math.max(1, Math.round(cards * 0.25)) + " min" : "All caught up"}</span>
+      </Link>
+      <Link to="/mistakes" className={mistakes ? "un-tile" : "un-tile quiet"}>
+        <span className="un-icon"><NotebookPen size={16} /></span>
+        <span className="un-num tnum">{mistakes}</span>
+        <span className="un-label">{mistakes === 1 ? "mistake to retest" : "mistakes to retest"}</span>
+        <span className="un-sub">{mistakes ? "An original question on each" : "Nothing due today"}</span>
+      </Link>
+      {next ? (
+        <Link to="/revise" className="un-tile" data-color={next.course.color}>
+          <span className="un-icon cc"><AlarmClock size={16} /></span>
+          <span className="un-num tnum">
+            {next.daysLeft}
+            <small>{next.daysLeft === 1 ? " day" : " days"}</small>
+          </span>
+          <span className="un-label">to {next.title}</span>
+          <span className="un-sub">
+            {next.coverage.total ? `${pct(next.coverage.mastery)}% ready · plan revision` : "Plan revision"}
+          </span>
+        </Link>
+      ) : (
+        <button type="button" className="un-tile quiet" onClick={onAddExam}>
+          <span className="un-icon"><AlarmClock size={16} /></span>
+          <span className="un-num">—</span>
+          <span className="un-label">no exam scheduled</span>
+          <span className="un-sub">Add one for a countdown</span>
+        </button>
+      )}
+      {focus ? (
+        <Link to={`/topics/${focus.topic.id}`} className="un-tile" data-color={focus.course.color}>
+          <span className="un-icon cc"><Target size={16} /></span>
+          <span className="un-focus">{focus.topic.title}</span>
+          <span className="un-sub">
+            {focus.course.name} · {focus.reason}
+          </span>
+        </Link>
+      ) : (
+        <div className="un-tile quiet">
+          <span className="un-icon"><Target size={16} /></span>
+          <span className="un-focus">No weak spots flagged</span>
+          <span className="un-sub">Weak topics near an exam appear here</span>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Summary({ data }: { data: Overview }) {
   const next = data.upcomingExams[0];
   const parts: ReactNode[] = [];
@@ -231,8 +292,8 @@ function Summary({ data }: { data: Overview }) {
   if (!parts.length)
     return (
       <>
-        Open a course, mark where you stand on each topic, and log what you study. Press <span className="kbd">L</span>{" "}
-        any time to log a session.
+        A clear day. Press <span className="kbd">⌘K</span> to jump to any topic, or <span className="kbd">L</span> to log a
+        session.
       </>
     );
   return <>{parts}</>;

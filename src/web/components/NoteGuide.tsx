@@ -47,7 +47,15 @@ const CALLOUT: Record<CalloutKind, { label: string; icon: ReactNode }> = {
 };
 
 /** "$$…$$" on a line of its own is display maths: give it its own block so it isn't read as inline maths. */
-export const displayMath = (md: string) => md.replace(/^[ \t]*\$\$(.+?)\$\$[ \t]*$/gm, (_m, tex: string) => `\n$$\n${tex.trim()}\n$$\n`);
+/**
+ * Normalise model Markdown: display maths on its own lines, and a plain line right after a list
+ * (e.g. "Valid when: …" after a formula's symbol list) starts a new paragraph instead of being
+ * folded into the last bullet by Markdown's lazy continuation.
+ */
+export const displayMath = (md: string) =>
+  md
+    .replace(/^[ \t]*\$\$(.+?)\$\$[ \t]*$/gm, (_m, tex: string) => `\n$$\n${tex.trim()}\n$$\n`)
+    .replace(/^([ \t]*(?:[-*+]|\d+[.)])[ \t].*)\n(?=[^\s\-*+\d|>])/gm, "$1\n\n");
 
 const slug = (s: string, i: number) => `sec-${i}-${s.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40)}`;
 

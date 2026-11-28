@@ -12,15 +12,17 @@ import {
   NotebookPen,
   Menu as MenuIcon,
   Plus,
+  Search,
   Settings,
   Timer,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import type { TopicDetail } from "@shared/api";
 import { CURRICULA, CURRICULUM_LABEL } from "@shared/domain";
 import { queryClient, useCourses, useFlashcardDecks, useMistakes } from "../lib/api";
 import { pct } from "../lib/format";
+import { CommandPalette } from "./CommandPalette";
 import { CourseDialog, SessionDialog } from "./dialogs";
 
 export function Layout() {
@@ -30,6 +32,7 @@ export function Layout() {
   const [drawer, setDrawer] = useState(false);
   const [newCourse, setNewCourse] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const location = useLocation();
 
   useEffect(() => setDrawer(false), [location.pathname]);
@@ -48,6 +51,11 @@ export function Layout() {
   useEffect(() => {
     // "L" anywhere (outside inputs) opens the log-session dialog.
     const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey) && !e.altKey) {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
+        return;
+      }
       const t = e.target as HTMLElement;
       if (t.closest("input, textarea, select, [contenteditable], dialog")) return;
       if (e.key.toLowerCase() === "l" && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -58,6 +66,10 @@ export function Layout() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  const closePalette = useCallback(() => setPaletteOpen(false), []);
+  const openLog = useCallback(() => setLogOpen(true), []);
+  const openNewCourse = useCallback(() => setNewCourse(true), []);
 
   const navCls = ({ isActive }: { isActive: boolean }) => clsx("nav-link", isActive && "active");
 
@@ -70,6 +82,12 @@ export function Layout() {
           </span>
           <span className="brand-sub">G12 · 2026–27</span>
         </div>
+
+        <button className="find-btn" onClick={() => setPaletteOpen(true)}>
+          <Search size={15} aria-hidden />
+          <span>Find anything</span>
+          <span className="kbd">⌘K</span>
+        </button>
 
         <nav className="nav">
           <NavLink to="/" end className={navCls}>
@@ -151,9 +169,14 @@ export function Layout() {
           <span className="brand-mark" style={{ fontSize: 19 }}>
             Study<em>OS</em>
           </span>
-          <button className="btn ghost icon" onClick={() => setLogOpen(true)} aria-label="Log study">
-            <Timer size={18} />
-          </button>
+          <span className="topbar-actions">
+            <button className="btn ghost icon" onClick={() => setPaletteOpen(true)} aria-label="Find anything">
+              <Search size={18} />
+            </button>
+            <button className="btn ghost icon" onClick={() => setLogOpen(true)} aria-label="Log study">
+              <Timer size={18} />
+            </button>
+          </span>
         </header>
         <main className="main">
           <Outlet />
@@ -184,6 +207,12 @@ export function Layout() {
 
       <CourseDialog open={newCourse} onClose={() => setNewCourse(false)} />
       <SessionDialog open={logOpen} onClose={() => setLogOpen(false)} defaults={logDefaults} />
+      <CommandPalette
+        open={paletteOpen}
+        onClose={closePalette}
+        onLogStudy={openLog}
+        onNewCourse={openNewCourse}
+      />
     </div>
   );
 }

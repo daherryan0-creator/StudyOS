@@ -604,3 +604,16 @@ export interface SolveFinish extends SolveAttempt {
   /** Notebook entry created or updated because the solve wasn't unaided. */
   loggedMistakeId: number | null;
 }
+
+/** GET /topics/find — command palette results. */
+export interface TopicHit {
+  id: number;
+  title: string;
+  status: TopicStatus;
+  chapterTitle: string;
+  courseId: number;
+  courseName: string;
+  courseCode: string;
+  color: CourseColor;
+  curriculum: Curriculum;
+}

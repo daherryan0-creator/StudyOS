@@ -129,6 +129,7 @@ npm start            # production build, then a single server on http://127.0.0.
 npm test             # vitest
 npm run typecheck    # tsc --noEmit
 npm run check        # typecheck + tests + build; run before every commit
+npm run demo         # rebuild demo-data/ with ORIGINAL sample content (scripts/demo.ts), then run the app on it
 npm run db:generate  # after editing src/server/db/schema.ts → new migration in db/migrations
 ```
 

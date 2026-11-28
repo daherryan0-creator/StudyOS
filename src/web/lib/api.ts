@@ -10,7 +10,7 @@ import {
   useQueryClient,
   type UseMutationOptions,
 } from "@tanstack/react-query";
-import type { NotePreview,
+import type { NotePreview, TopicHit,
   AiStatus,
   ApiError,
   ChapterWithTopics,
@@ -584,3 +584,11 @@ export const useAbandonSolve = () => useApiMutation((id: number) => api.post<Sol
 /** Opens (or reuses) a targeted retest conversation for a mistake; sends nothing. */
 export const useStartRetest = () => useApiMutation((mistakeId: number) => api.post<RetestStart>(`/mistakes/${mistakeId}/retest`));
 export const useDeleteSolve = () => useApiMutation((id: number) => api.del(`/solve/${id}`));
+
+export const useFindTopics = (q: string) =>
+  useQuery({
+    queryKey: ["topic-find", q.trim().toLowerCase()],
+    queryFn: () => api.get<TopicHit[]>(`/topics/find?${new URLSearchParams({ q: q.trim() })}`),
+    enabled: q.trim().length > 1,
+    placeholderData: (prev) => prev,
+  });

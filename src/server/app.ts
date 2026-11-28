@@ -257,6 +257,32 @@ export function createApp({ db, dataDir, ai = createRegistry([]), now = () => ne
     return c.json({ ok: true });
   });
 
+  /** Quick find for the command palette: topics whose title contains every word typed. */
+  app.get("/topics/find", (c) => {
+    const words = (c.req.query("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean).slice(0, 5);
+    if (!words.length) return c.json([]);
+    const rows = db
+      .select({
+        id: topics.id,
+        title: topics.title,
+        status: topics.status,
+        chapterTitle: chapters.title,
+        courseId: courses.id,
+        courseName: courses.name,
+        courseCode: courses.code,
+        color: courses.color,
+        curriculum: courses.curriculum,
+      })
+      .from(topics)
+      .innerJoin(chapters, eq(chapters.id, topics.chapterId))
+      .innerJoin(courses, eq(courses.id, chapters.courseId))
+      .where(and(eq(courses.archived, false), ...words.map((w) => sql`instr(lower(${topics.title}), ${w}) > 0`)))
+      .orderBy(asc(sql`length(${topics.title})`))
+      .limit(8)
+      .all();
+    return c.json(rows);
+  });
+
   app.get("/topics/:id", (c) => {
     const t = getTopicDetail(db, idParam(c.req.param("id")), today());
     return t ? c.json(t) : notFound("Topic");

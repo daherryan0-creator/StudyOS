@@ -14,6 +14,8 @@
     "db:generate": "drizzle-kit generate",
     "check": "npm run typecheck && npm test && npm run build",
     "smoke": "tsx scripts/smoke.ts",
+    "demo:data": "tsx scripts/demo.ts",
+    "demo": "npm run demo:data && STUDYOS_DATA_DIR=demo-data STUDYOS_SKIP_DOTENV=1 STUDYOS_OCR=off STUDYOS_CHATGPT_DIR=demo-data/chatgpt npm run dev",
     "paid-test": "tsx scripts/paid-test.ts"
   },
   "license": "UNLICENSED",

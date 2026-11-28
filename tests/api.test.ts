@@ -330,3 +330,17 @@ describe("backups", () => {
     }
   });
 });
+
+describe("topic quick find", () => {
+  it("matches every word, across curricula, skipping archived courses", async () => {
+    const hit = await call<{ title: string; curriculum: string; courseId: number }[]>("GET", "/topics/find?q=photoelectric");
+    expect(hit.status).toBe(200);
+    expect(hit.data.length).toBeGreaterThan(0);
+    expect(hit.data.every((t) => t.title.toLowerCase().includes("photoelectric"))).toBe(true);
+    expect((await call<unknown[]>("GET", "/topics/find?q=")).data).toEqual([]);
+    expect((await call<unknown[]>("GET", "/topics/find?q=photoelectric%20zzzz")).data).toEqual([]);
+    await call("PATCH", `/courses/${hit.data[0]!.courseId}`, { archived: true });
+    const after = await call<{ courseId: number }[]>("GET", "/topics/find?q=photoelectric");
+    expect(after.data.some((t) => t.courseId === hit.data[0]!.courseId)).toBe(false);
+  });
+});

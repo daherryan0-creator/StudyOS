@@ -70,7 +70,7 @@ there is no silent fallback.
 
 ## Testing
 
-- `npm run check`: `tsc --noEmit`, 142 Vitest tests (domain logic, every API route, answer
+- `npm run check`: `tsc --noEmit`, 143 Vitest tests (domain logic, every API route, answer
   verifier, e-book decoding, notes gather and quality) and the production build.
 - `npm run smoke`: starts the real server against a temporary data folder with blank keys and
   exercises the main routes.
